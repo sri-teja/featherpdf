@@ -1,0 +1,329 @@
+// TrueType reader and subsetter. Only the glyphs a document uses are
+// embedded, hinting is stripped (PDF viewers don't need it), and only the six
+// tables a PDF viewer reads are written: a typical subset is 3-15 KB.
+
+import type { Face } from './face.ts';
+import type { Writer } from './pdf.ts';
+import { fail, num } from './util.ts';
+
+const EMPTY = new Uint8Array(0);
+
+class TTF implements Face {
+  b: Uint8Array;
+  v: DataView;
+  t: Record<string, [number, number]> = {};
+  upm: number;
+  asc: number;
+  desc: number;
+  lh: number;
+  nhm: number;
+  long: boolean;
+  ps: string;
+  box: number[];
+  cap: number;
+  ital: number;
+  look: (cp: number) => number;
+  cpg = new Map<number, number>();
+  // per-document subset state (reset by fork)
+  map = new Map<number, number>([[0, 0]]);
+  gids: number[] = [0];
+  uni: number[] = [0];
+
+  constructor(b: Uint8Array) {
+    // a Node Buffer's slice() is a view, not a copy: work on a plain Uint8Array
+    b = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+    const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    const sig = v.getUint32(0);
+    if (sig === 0x4f54544f) fail('CFF-based .otf fonts are not supported yet; use a TrueType (.ttf) font');
+    if (sig !== 0x10000 && sig !== 0x74727565) fail('not a TrueType font (use .ttf, not .woff/.woff2/.ttc)');
+    this.b = b;
+    this.v = v;
+    for (let i = 0, n = v.getUint16(4); i < n; i++) {
+      const r = 12 + i * 16;
+      this.t[String.fromCharCode(b[r], b[r + 1], b[r + 2], b[r + 3])] = [v.getUint32(r + 8), v.getUint32(r + 12)];
+    }
+    for (const k of ['head', 'hhea', 'hmtx', 'maxp', 'cmap', 'loca', 'glyf']) if (!this.t[k]) fail(`font has no ${k} table`);
+    const h = this.t.head[0];
+    const hh = this.t.hhea[0];
+    const u = this.upm = v.getUint16(h + 18);
+    this.box = [v.getInt16(h + 36), v.getInt16(h + 38), v.getInt16(h + 40), v.getInt16(h + 42)].map((x) => Math.round((x * 1000) / u));
+    this.long = v.getInt16(h + 50) === 1;
+    const asc = v.getInt16(hh + 4);
+    const desc = v.getInt16(hh + 6);
+    this.asc = asc / u;
+    this.desc = desc / u;
+    this.lh = (asc - desc + v.getInt16(hh + 8)) / u;
+    this.nhm = v.getUint16(hh + 34);
+    const os2 = this.t['OS/2'];
+    this.cap = Math.round(((os2 && v.getUint16(os2[0]) >= 2 ? v.getInt16(os2[0] + 88) : asc) * 1000) / u);
+    this.ital = this.t.post ? v.getInt32(this.t.post[0] + 4) / 65536 : 0;
+    this.ps = this.name() || 'Font';
+    this.look = this.cmap();
+  }
+
+  name(): string {
+    const nt = this.t.name;
+    if (!nt) return '';
+    const v = this.v;
+    const o = nt[0];
+    const strs = o + v.getUint16(o + 4);
+    for (let i = 0, n = v.getUint16(o + 2); i < n; i++) {
+      const r = o + 6 + i * 12;
+      if (v.getUint16(r + 6) !== 6) continue;
+      const p = v.getUint16(r);
+      const len = v.getUint16(r + 8);
+      const s = strs + v.getUint16(r + 10);
+      let out = '';
+      if (p === 3 || p === 0) for (let k = 0; k < len; k += 2) out += String.fromCharCode(v.getUint16(s + k));
+      else for (let k = 0; k < len; k++) out += String.fromCharCode(this.b[s + k]);
+      out = out.replace(/[^A-Za-z0-9-]/g, '');
+      if (out) return out;
+    }
+    return '';
+  }
+
+  cmap(): (cp: number) => number {
+    const v = this.v;
+    const c = this.t.cmap[0];
+    let best = -1;
+    let sub = 0;
+    let sym = false;
+    for (let i = 0, n = v.getUint16(c + 2); i < n; i++) {
+      const pid = v.getUint16(c + 4 + i * 8);
+      const eid = v.getUint16(c + 6 + i * 8);
+      const s = c + v.getUint32(c + 8 + i * 8);
+      const f = v.getUint16(s);
+      const score = f === 12 && (pid === 0 || eid === 10) ? 3 : f === 4 && (pid === 0 || eid === 1) ? 2 : f === 4 && pid === 3 && eid === 0 ? 1 : 0;
+      if (score > best) (best = score), (sub = s), (sym = score === 1);
+    }
+    if (best <= 0 && !sym) fail('font has no Unicode character map');
+    if (v.getUint16(sub) === 12) {
+      const n = v.getUint32(sub + 12);
+      const g = sub + 16;
+      return (cp) => {
+        let lo = 0;
+        let hi = n - 1;
+        while (lo <= hi) {
+          const m = (lo + hi) >> 1;
+          const r = g + m * 12;
+          if (cp < v.getUint32(r)) hi = m - 1;
+          else if (cp > v.getUint32(r + 4)) lo = m + 1;
+          else return v.getUint32(r + 8) + cp - v.getUint32(r);
+        }
+        return 0;
+      };
+    }
+    const seg = v.getUint16(sub + 6) >> 1;
+    const ends = sub + 14;
+    const starts = ends + seg * 2 + 2;
+    const deltas = starts + seg * 2;
+    const ranges = deltas + seg * 2;
+    const f4 = (cp: number): number => {
+      if (cp > 0xffff) return 0;
+      let lo = 0;
+      let hi = seg - 1;
+      while (lo < hi) {
+        const m = (lo + hi) >> 1;
+        if (v.getUint16(ends + m * 2) < cp) lo = m + 1;
+        else hi = m;
+      }
+      const start = v.getUint16(starts + lo * 2);
+      if (start > cp || v.getUint16(ends + lo * 2) < cp) return 0;
+      const d = v.getUint16(deltas + lo * 2);
+      const ro = v.getUint16(ranges + lo * 2);
+      if (!ro) return (cp + d) & 0xffff;
+      const g = v.getUint16(ranges + lo * 2 + ro + (cp - start) * 2);
+      return g ? (g + d) & 0xffff : 0;
+    };
+    return sym ? (cp) => f4(cp) || f4(0xf000 | cp) : f4;
+  }
+
+  gid(cp: number): number {
+    let g = this.cpg.get(cp);
+    if (g === undefined) this.cpg.set(cp, (g = this.look(cp)));
+    return g;
+  }
+
+  adv(g: number): number {
+    const m = this.t.hmtx[0];
+    return this.v.getUint16(m + 4 * (g < this.nhm ? g : this.nhm - 1));
+  }
+
+  width(cp: number): number {
+    return (this.adv(this.gid(cp)) * 1000) / this.upm;
+  }
+
+  enc(s: string): string {
+    let r = '<';
+    for (const ch of s) {
+      const cp = ch.codePointAt(0)!;
+      const g = this.gid(cp);
+      let n = this.map.get(g);
+      if (n === undefined) {
+        n = this.gids.length;
+        this.map.set(g, n);
+        this.gids.push(g);
+        this.uni.push(cp);
+      }
+      r += n.toString(16).padStart(4, '0');
+    }
+    return r + '>';
+  }
+
+  fork(): Face {
+    const f = Object.create(this) as TTF;
+    f.map = new Map([[0, 0]]);
+    f.gids = [0];
+    f.uni = [0];
+    return f;
+  }
+
+  emit(w: Writer, tag: string): number {
+    const { b, v, t, gids } = this;
+    const loca = t.loca[0];
+    const glyf = t.glyf[0];
+    const at = (g: number) => (this.long ? v.getUint32(loca + g * 4) : v.getUint16(loca + g * 2) * 2);
+    const glyphs: Uint8Array[] = [];
+    // gids grows while we walk it: composite glyphs pull in their parts
+    for (let i = 0; i < gids.length; i++) {
+      const s = glyf + at(gids[i]);
+      const e = glyf + at(gids[i] + 1);
+      if (e <= s) {
+        glyphs.push(EMPTY);
+        continue;
+      }
+      let d = b.slice(s, e);
+      const dv = new DataView(d.buffer);
+      const nc = dv.getInt16(0);
+      if (nc >= 0) {
+        const p = 10 + nc * 2;
+        const il = dv.getUint16(p);
+        if (il) {
+          const nd = new Uint8Array(d.length - il);
+          nd.set(d.subarray(0, p));
+          nd.set(d.subarray(p + 2 + il), p + 2);
+          d = nd;
+        }
+      } else {
+        let p = 10;
+        let f = 0;
+        let fp = 0;
+        do {
+          fp = p;
+          f = dv.getUint16(p);
+          const cg = dv.getUint16(p + 2);
+          let n = this.map.get(cg);
+          if (n === undefined) {
+            n = gids.length;
+            this.map.set(cg, n);
+            gids.push(cg);
+            this.uni.push(0);
+          }
+          dv.setUint16(p + 2, n);
+          p += 4 + (f & 1 ? 4 : 2) + (f & 8 ? 2 : f & 0x40 ? 4 : f & 0x80 ? 8 : 0);
+        } while (f & 0x20);
+        dv.setUint16(fp, f & ~0x100);
+        d = d.subarray(0, p);
+      }
+      glyphs.push(d);
+    }
+
+    const n = gids.length;
+    let gl = 0;
+    for (const g of glyphs) gl += (g.length + 3) & ~3;
+    const gt = new Uint8Array(gl);
+    const lt = new DataView(new ArrayBuffer((n + 1) * 4));
+    const ht = new DataView(new ArrayBuffer(n * 4));
+    const m = t.hmtx[0];
+    let o = 0;
+    glyphs.forEach((g, i) => {
+      lt.setUint32(i * 4, o);
+      gt.set(g, o);
+      o += (g.length + 3) & ~3;
+      const og = gids[i];
+      ht.setUint16(i * 4, this.adv(og));
+      ht.setInt16(i * 4 + 2, og < this.nhm ? v.getInt16(m + og * 4 + 2) : v.getInt16(m + this.nhm * 4 + (og - this.nhm) * 2));
+    });
+    lt.setUint32(n * 4, o);
+    const copy = (k: string, len?: number) => b.slice(t[k][0], t[k][0] + (len ?? t[k][1]));
+    const head = copy('head', 54);
+    const hd = new DataView(head.buffer);
+    hd.setUint32(8, 0);
+    hd.setInt16(50, 1);
+    const hhea = copy('hhea', 36);
+    new DataView(hhea.buffer).setUint16(34, n);
+    const maxp = copy('maxp');
+    new DataView(maxp.buffer).setUint16(4, n);
+    const file = sfnt([
+      ['glyf', gt],
+      ['head', head],
+      ['hhea', hhea],
+      ['hmtx', new Uint8Array(ht.buffer)],
+      ['loca', new Uint8Array(lt.buffer)],
+      ['maxp', maxp],
+    ]);
+
+    const name = tag + '+' + this.ps;
+    const ff = w.stream(`/Length1 ${file.length}`, file);
+    const fd = w.put(
+      `<</Type/FontDescriptor/FontName/${name}/Flags ${this.ital ? 68 : 4}/FontBBox[${this.box.join(' ')}]/ItalicAngle ${num(this.ital)}/Ascent ${Math.round(this.asc * 1000)}/Descent ${Math.round(this.desc * 1000)}/CapHeight ${this.cap}/StemV 80/FontFile2 ${ff} 0 R>>`,
+    );
+    let ws = '';
+    for (let i = 0; i < n; i++) ws += Math.round((this.adv(gids[i]) * 1000) / this.upm) + ' ';
+    const cid = w.put(
+      `<</Type/Font/Subtype/CIDFontType2/BaseFont/${name}/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/FontDescriptor ${fd} 0 R/W[0[${ws}]]/CIDToGIDMap/Identity>>`,
+    );
+    const tu = w.stream('', toUnicode(this.uni));
+    return w.put(`<</Type/Font/Subtype/Type0/BaseFont/${name}/Encoding/Identity-H/DescendantFonts[${cid} 0 R]/ToUnicode ${tu} 0 R>>`);
+  }
+}
+
+const sfnt = (tables: [string, Uint8Array][]): Uint8Array => {
+  const n = tables.length;
+  let size = 12 + n * 16;
+  for (const [, d] of tables) size += (d.length + 3) & ~3;
+  const out = new Uint8Array(size);
+  const v = new DataView(out.buffer);
+  const sr = 2 ** Math.floor(Math.log2(n)) * 16;
+  v.setUint32(0, 0x10000);
+  v.setUint16(4, n);
+  v.setUint16(6, sr);
+  v.setUint16(8, Math.log2(sr / 16));
+  v.setUint16(10, n * 16 - sr);
+  let o = 12 + n * 16;
+  tables.forEach(([tag, d], i) => {
+    const r = 12 + i * 16;
+    for (let k = 0; k < 4; k++) out[r + k] = tag.charCodeAt(k);
+    out.set(d, o);
+    let sum = 0;
+    for (let k = 0; k < d.length; k += 4) sum = (sum + v.getUint32(o + k)) >>> 0;
+    v.setUint32(r + 4, sum);
+    v.setUint32(r + 8, o);
+    v.setUint32(r + 12, d.length);
+    o += (d.length + 3) & ~3;
+  });
+  return out;
+};
+
+const hex4 = (n: number) => n.toString(16).padStart(4, '0');
+const utf16 = (cp: number) =>
+  cp > 0xffff ? hex4(0xd800 + ((cp - 0x10000) >> 10)) + hex4(0xdc00 + ((cp - 0x10000) & 0x3ff)) : hex4(cp);
+
+const toUnicode = (uni: number[]): Uint8Array => {
+  const pairs: string[] = [];
+  uni.forEach((cp, i) => cp && pairs.push(`<${hex4(i)}><${utf16(cp)}>`));
+  let body = '';
+  for (let i = 0; i < pairs.length; i += 100) {
+    const chunk = pairs.slice(i, i + 100);
+    body += `${chunk.length} beginbfchar\n${chunk.join('\n')}\nendbfchar\n`;
+  }
+  const s =
+    '/CIDInit/ProcSet findresource begin 12 dict begin begincmap/CIDSystemInfo<</Registry(Adobe)/Ordering(UCS)/Supplement 0>>def/CMapName/Adobe-Identity-UCS def/CMapType 2 def\n1 begincodespacerange\n<0000><ffff>\nendcodespacerange\n' +
+    body +
+    'endcmap CMapName currentdict/CMap defineresource pop end end';
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+};
+
+export const parseTTF = (b: Uint8Array): Face => new TTF(b);

@@ -1,0 +1,174 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import React from 'react';
+import { contentDisposition, Document, enableHooks, Font, Image, Link, Page, renderSync, renderToBuffer, safeFilename, sendPdf, Text, View } from '../src/node.ts';
+import { png } from '../scripts/fixtures.ts';
+import { h, parse } from './helpers.ts';
+
+const hasPoppler = (() => {
+  try {
+    execFileSync('pdftotext', ['-v'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+const textOf = (pdf: Uint8Array) => execFileSync('pdftotext', ['-layout', '-', '-'], { input: pdf }).toString();
+
+const rows = (n: number) => Array.from({ length: n }, (_, i) => h(View, { style: { flexDirection: 'row', paddingVertical: 4 } }, h(Text, { style: { flex: 1 } }, `Row ${i + 1}`), h(Text, null, `${i}`)));
+
+test('writes a well-formed PDF 1.5 file with object and xref streams', () => {
+  const pdf = renderSync(h(Document, { title: 'Hello' }, h(Page, null, h(Text, null, 'Hello world'))));
+  const p = parse(pdf);
+  assert.equal(p.pages, 1);
+  assert.match(p.all, /\/Title\(Hello\)/);
+  assert.match(p.all, /DisplayDocTitle true/);
+  assert.match(p.all, /\(Hello world\)Tj/);
+  assert.ok(pdf.length < 1200, `tiny file, got ${pdf.length} bytes`);
+});
+
+test('same input gives the same bytes', () => {
+  const doc = () => h(Document, null, h(Page, null, ...rows(30)));
+  assert.deepEqual(renderSync(doc()), renderSync(doc()));
+});
+
+test('paginates, repeats fixed elements and fills page numbers', () => {
+  const doc = h(Document, null,
+    h(Page, { style: { padding: 30 } },
+      h(Text, { fixed: true }, 'HEADER'),
+      ...rows(120),
+      h(Text, { fixed: true, render: ({ pageNumber, totalPages }: any) => `Page ${pageNumber}/${totalPages}` })));
+  const pdf = renderSync(doc);
+  const p = parse(pdf);
+  assert.ok(p.pages >= 3, `pages: ${p.pages}`);
+  assert.equal((p.all.match(/\(HEADER\)Tj/g) || []).length, p.pages);
+  assert.match(p.all, new RegExp(`\\(Page ${p.pages}/${p.pages}\\)Tj`));
+  if (hasPoppler) {
+    const t = textOf(pdf);
+    for (let i = 1; i <= 120; i++) assert.ok(t.includes(`Row ${i} `), `row ${i} present`);
+  }
+});
+
+test('break starts a new page; wrap={false} keeps a block together', () => {
+  const p = parse(renderSync(h(Document, null, h(Page, null, h(Text, null, 'one'), h(Text, { break: true }, 'two')))));
+  assert.equal(p.pages, 2);
+  const tall = h(View, { wrap: false, style: { height: 300 } }, h(Text, null, 'block'));
+  const q = parse(renderSync(h(Document, null, h(Page, { size: [300, 400] }, h(View, { style: { height: 200 } }), tall))));
+  assert.equal(q.pages, 2);
+});
+
+test('long text wraps and splits across pages by lines', { skip: !hasPoppler }, () => {
+  const words = Array.from({ length: 1500 }, (_, i) => `word${i}`).join(' ');
+  const pdf = renderSync(h(Document, null, h(Page, { style: { padding: 40 } }, h(Text, null, words))));
+  assert.ok(parse(pdf).pages >= 3);
+  const t = textOf(pdf).replace(/\s+/g, ' ');
+  assert.ok(t.includes('word0 word1') && t.includes('word1499'));
+});
+
+test('PNG: opaque data is copied, transparency becomes a soft mask, duplicates are stored once', () => {
+  const opaque = png(20, 10, 3, (x) => [x * 10, 0, 0]);
+  const alpha = png(20, 10, 4, (x) => [0, 128, 0, x * 12]);
+  const solid = png(20, 10, 4, () => [10, 20, 30, 255]);
+  const grey = png(20, 10, 4, (x) => [x, x, x, 100]);
+  const doc = h(Document, null, h(Page, null,
+    h(Image, { src: opaque, style: { width: 40 } }), h(Image, { src: Buffer.from(opaque), style: { width: 40 } }),
+    h(Image, { src: alpha, style: { width: 40 } }), h(Image, { src: solid, style: { width: 40 } }), h(Image, { src: grey, style: { width: 40 } })));
+  const p = parse(renderSync(doc));
+  const imgs = [...p.objs.values()].filter((o) => o.includes('/Subtype/Image'));
+  // opaque (stored once) + alpha colour & mask + solid (mask dropped) + grey colour & mask
+  assert.equal(imgs.filter((o) => !o.includes('/SMask') && /\/Width 20/.test(o) && o.includes('/DeviceRGB')).length, 2);
+  assert.equal(imgs.filter((o) => o.includes('/SMask')).length, 2);
+  assert.ok(imgs.some((o) => o.includes('/SMask') && o.includes('/DeviceGray/BitsPerComponent 8/DecodeParms<</Predictor 15/Colors 1')), 'grey RGBA stored as one channel');
+});
+
+test('JPEG metadata (EXIF, comments) is stripped without re-encoding', () => {
+  const jpg = readFileSync(new URL('../bench/fixtures/photo.jpg', import.meta.url));
+  const exif = Buffer.concat([Buffer.from([0xff, 0xe1, 0x10, 0x02]), Buffer.from('Exif\0\0'), Buffer.alloc(4090, 7)]);
+  const com = Buffer.concat([Buffer.from([0xff, 0xfe, 0x00, 0x08]), Buffer.from('hello!')]);
+  const fat = Buffer.concat([jpg.subarray(0, 2), exif, com, jpg.subarray(2)]);
+  const p = parse(renderSync(h(Document, null, h(Page, null, h(Image, { src: fat, style: { width: 100 } })))));
+  const id = [...p.objs].find(([, o]) => o.includes('/DCTDecode'))![0];
+  const data = p.streams.get(id)!;
+  assert.ok(data.length <= jpg.length, `${data.length} <= ${jpg.length}`);
+  assert.ok(!data.includes(Buffer.from('Exif')) && !data.includes(Buffer.from('hello!')));
+  assert.ok(data.subarray(data.length - 1000).equals(jpg.subarray(jpg.length - 1000)), 'scan data untouched');
+});
+
+test('a broken image is skipped, not fatal', async () => {
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    const pdf = await renderToBuffer(h(Document, null, h(Page, null, h(Image, { src: new Uint8Array([1, 2, 3]) }), h(Text, null, 'still here'))));
+    assert.match(parse(pdf).all, /still here/);
+  } finally {
+    console.warn = warn;
+  }
+});
+
+const FONT = ['/System/Library/Fonts/Supplemental/Arial.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/Library/Fonts/Arial.ttf'].find(existsSync);
+
+test('custom TrueType font is subset to the glyphs used', { skip: !FONT }, () => {
+  Font.register({ family: 'T', src: readFileSync(FONT!) });
+  const pdf = renderSync(h(Document, null, h(Page, null, h(Text, { style: { fontFamily: 'T' } }, 'Ünïcödé €£ — ok'))));
+  const p = parse(pdf);
+  assert.match(p.all, /\/CIDFontType2/);
+  assert.match(p.all, /\/ToUnicode/);
+  assert.ok(pdf.length < 12000, `subset is small: ${pdf.length}`);
+  if (hasPoppler) assert.match(textOf(pdf), /Ünïcödé €£ — ok/);
+  Font.clear();
+});
+
+test('unregistered font family fails clearly', () => {
+  assert.throws(() => renderSync(h(Document, null, h(Page, null, h(Text, { style: { fontFamily: 'Nope' } }, 'x')))), /font family "Nope" is not registered/);
+});
+
+test('links become URI annotations', () => {
+  const p = parse(renderSync(h(Document, null, h(Page, null, h(Link, { src: 'https://example.com/a(b)' }, h(Text, null, 'go')), h(Text, null, 'see ', h(Link, { src: 'https://x.dev' }, 'x'))))));
+  assert.match(p.all, /\/URI\(https:\/\/example.com\/a\\\(b\\\)\)/);
+  assert.match(p.all, /\/URI\(https:\/\/x.dev\)/);
+});
+
+test('React elements, context and hooks', () => {
+  const Ctx = React.createContext('default');
+  const Item = ({ n }: { n: number }) => {
+    const label = React.useMemo(() => `item-${n}`, [n]);
+    const v = React.useContext(Ctx);
+    return React.createElement(Text, null, `${label}:${v}`);
+  };
+  enableHooks(React);
+  const el = React.createElement(Document as any, null,
+    React.createElement(Page as any, null,
+      React.createElement(Ctx.Provider, { value: 'ctx' }, [1, 2].map((n) => React.createElement(Item, { key: n, n }))),
+      React.createElement(React.Fragment, null, React.createElement(Text as any, null, 'frag'))));
+  const p = parse(renderSync(el));
+  assert.match(p.all, /\(item-1:ctx\)Tj/);
+  assert.match(p.all, /\(item-2:ctx\)Tj/);
+  assert.match(p.all, /\(frag\)Tj/);
+});
+
+test('filenames: safe everywhere, always .pdf, exact UTF-8 in headers', () => {
+  assert.equal(safeFilename('Order #12/2026: "final"?'), 'Order #12 2026 final.pdf');
+  assert.equal(safeFilename('report.PDF'), 'report.pdf');
+  assert.equal(safeFilename(''), 'document.pdf');
+  assert.equal(safeFilename('  ..  '), 'document.pdf');
+  assert.equal(safeFilename('CON'), '_CON.pdf');
+  assert.equal(safeFilename('Résumé – Zoë'), 'Résumé – Zoë.pdf');
+  assert.ok(safeFilename('x'.repeat(500)).length <= 200);
+  assert.equal(
+    contentDisposition('Résumé "1".pdf'),
+    `attachment; filename="R_sum_ 1.pdf"; filename*=UTF-8''R%C3%A9sum%C3%A9%201.pdf`,
+  );
+  assert.match(contentDisposition('a', true), /^inline; filename="a.pdf"/);
+});
+
+test('sendPdf sets type, length and filename, and titles the document', async () => {
+  const headers: Record<string, string | number> = {};
+  let body: Buffer | undefined;
+  await sendPdf({ setHeader: (k, v) => (headers[k] = v), end: (b) => (body = b) }, h(Document, null, h(Page, null, h(Text, null, 'x'))), 'Order 42', { inline: true });
+  assert.equal(headers['Content-Type'], 'application/pdf');
+  assert.equal(headers['Content-Length'], body!.length);
+  assert.match(String(headers['Content-Disposition']), /^inline; filename="Order 42.pdf"/);
+  assert.match(parse(body!).all, /\/Title\(Order 42\)/);
+});

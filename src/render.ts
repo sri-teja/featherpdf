@@ -1,0 +1,414 @@
+// Pagination, drawing and document assembly. Drawing emits the shortest
+// operators it can: colour and font are only set when they change, greys use
+// the one-number operator, and all pages share one resource dictionary.
+
+import type { Box, Ctx, Line, PageInfo, Tok } from './build.ts';
+import type { Face } from './face.ts';
+import { emitImg, fit, type Img } from './image.ts';
+import type { Env } from './core.ts';
+import { borders, layout, sides } from './layout.ts';
+import { Writer } from './pdf.ts';
+import { color, len } from './style.ts';
+import { all, latin1, num, pdfText, then, type P } from './util.ts';
+
+const SIZES: Record<string, [number, number]> = {
+  A3: [841.89, 1190.55], A4: [595.28, 841.89], A5: [419.53, 595.28], A6: [297.64, 419.53],
+  LETTER: [612, 792], LEGAL: [612, 1008], TABLOID: [792, 1224], EXECUTIVE: [521.86, 756],
+};
+
+const pageSize = (p: Record<string, any>): [number, number] => {
+  const z = p.size ?? 'A4';
+  let s: [number, number] =
+    typeof z === 'string' ? SIZES[z.toUpperCase()] || SIZES.A4
+    : Array.isArray(z) ? [z[0], z[1]]
+    : typeof z === 'number' ? [z, z]
+    : [z.width, z.height];
+  if ((p.orientation === 'landscape') !== s[0] > s[1]) s = [s[1], s[0]];
+  return s;
+};
+
+// pagination -------------------------------------------------------------------
+
+const isRow = (b: Box) => String(b.s.flexDirection || 'column').startsWith('row');
+
+/** Split a box so its first part ends at `avail` (measured from its top). */
+const splitBox = (b: Box, avail: number): [Box | null, Box | null] => {
+  if (!b.wrap || b.k === 'img' || b.abs || (b.k === 'view' && isRow(b)) || b.s.height !== undefined) return [null, b];
+  const P = sides(b.s, 'padding', 0);
+  const B = borders(b.s);
+  if (b.k === 'text') {
+    const lines = b.lines!;
+    let room = avail - P[0] - B[0] - P[2] - B[2];
+    let k = 0;
+    while (k < lines.length && room >= lines[k].h - 1e-6) room -= lines[k++].h;
+    const orphans = b.p.orphans ?? 2;
+    const widows = b.p.widows ?? 2;
+    if (lines.length - k < widows) k = lines.length - widows;
+    if (k < orphans || k <= 0) return [null, b];
+    return [frag(b, lines.slice(0, k)), frag(b, lines.slice(k))];
+  }
+  const [head, tail] = splitKids(b.c, avail - P[2] - B[2]);
+  if (!head.some((c) => !c.abs)) return [null, b];
+  return [{ ...b, c: head }, tail.length ? { ...b, c: tail.filter((c) => !c.abs) } : null];
+};
+
+const frag = (b: Box, lines: Line[]): Box => ({ ...b, lines, pre: true });
+
+/** Children that fit above `limit` (in the parent's coordinates), and the rest. */
+const splitKids = (kids: Box[], limit: number): [Box[], Box[]] => {
+  let placed = false;
+  for (let i = 0; i < kids.length; i++) {
+    const c = kids[i];
+    if (c.abs) continue;
+    if (c.brk && placed) return [kids.slice(0, i), kids.slice(i)];
+    if (c.y + c.h > limit + 1e-6) {
+      const [h, t] = splitBox(c, limit - c.y);
+      const head = kids.slice(0, i);
+      const rest = kids.slice(i + 1).filter((k) => !k.abs);
+      if (h) head.push(h);
+      return [head, t ? [t, ...rest] : h ? rest : [c, ...rest]];
+    }
+    placed = true;
+  }
+  return [kids, []];
+};
+
+/** One page element to one or more page boxes. */
+const paginate = (page: Box, W: number, H: number): Box[] => {
+  if (!page.wrap) return [page];
+  const before: Box[] = [];
+  const after: Box[] = [];
+  const pinned: Box[] = [];
+  let rest: Box[] = [];
+  for (const c of page.c) {
+    if (c.fixed) (c.abs ? pinned : rest.length ? after : before).push(c);
+    else rest.push(c);
+  }
+  const P = sides(page.s, 'padding', W);
+  const B = borders(page.s);
+  const bottom = H - P[2] - B[2];
+  const out: Box[] = [];
+  for (let guard = 0; guard < 10000; guard++) {
+    const pg: Box = { ...page, c: [...before, ...rest, ...after] };
+    layout(pg, W);
+    let afterH = 0;
+    for (const a of after) afterH += a.h + (len(a.s.marginTop, W) || 0) + (len(a.s.marginBottom, W) || 0);
+    const kids = pg.c.slice(0, before.length + rest.length);
+    let [head, tail] = splitKids(kids, bottom - afterH);
+    if (rest.length && head.length <= before.length) {
+      // nothing fits: place the first block anyway (it overflows) to make progress
+      head = [...before, rest[0]];
+      tail = rest.slice(1);
+    }
+    out.push({ ...page, c: [...head, ...after, ...pinned] });
+    if (!tail.length) break;
+    rest = tail;
+  }
+  return out;
+};
+
+// drawing --------------------------------------------------------------------
+
+interface Res {
+  fonts: Map<Face, string>;
+  imgs: Map<Img, string>;
+  gs: Map<number, string>;
+  /** largest size each image is drawn at, in points */
+  size: Map<Img, [number, number]>;
+}
+
+class Canvas {
+  s = '';
+  fill = '';
+  stroke = '';
+  lw = -1;
+  dash = '';
+  stack: [string, string, number, string][] = [];
+  annots: string[] = [];
+  H: number;
+  r: Res;
+  constructor(H: number, r: Res) {
+    this.H = H;
+    this.r = r;
+  }
+
+  q() {
+    this.stack.push([this.fill, this.stroke, this.lw, this.dash]);
+    this.s += 'q\n';
+  }
+  Q() {
+    [this.fill, this.stroke, this.lw, this.dash] = this.stack.pop()!;
+    this.s += 'Q\n';
+  }
+  col(c: number[], stroke: boolean) {
+    const v = c[0] === c[1] && c[1] === c[2] ? num(c[0]) + (stroke ? ' G' : ' g') : `${num(c[0])} ${num(c[1])} ${num(c[2])} ${stroke ? 'RG' : 'rg'}`;
+    if (stroke ? v === this.stroke : v === this.fill) return;
+    stroke ? (this.stroke = v) : (this.fill = v);
+    this.s += v + '\n';
+  }
+  line(w: number, style = 'solid') {
+    if (w !== this.lw) (this.lw = w), (this.s += num(w) + ' w\n');
+    const d = style === 'dashed' ? `[${num(w * 3)}] 0 d` : style === 'dotted' ? `[${num(w)}] 0 d` : '[] 0 d';
+    if (d !== this.dash) (this.dash = d), (this.s += d + '\n');
+  }
+  /** rectangle (y down, top-left origin), with optional corner radii */
+  rect(x: number, y: number, w: number, h: number, r?: number[]) {
+    const Y = this.H - y - h;
+    if (!r || !(r[0] || r[1] || r[2] || r[3])) {
+      this.s += `${num(x)} ${num(Y)} ${num(w)} ${num(h)} re\n`;
+      return;
+    }
+    const m = Math.min(w, h) / 2;
+    const [tl, tr, br, bl] = r.map((v) => Math.min(v, m));
+    const k = 0.4477; // 1 - 0.5523: control point inset for a quarter circle
+    const T = Y + h;
+    const R = x + w;
+    this.s +=
+      `${num(x + tl)} ${num(T)} m ${num(R - tr)} ${num(T)} l ` +
+      (tr ? `${num(R - tr * k)} ${num(T)} ${num(R)} ${num(T - tr * k)} ${num(R)} ${num(T - tr)} c ` : '') +
+      `${num(R)} ${num(Y + br)} l ` +
+      (br ? `${num(R)} ${num(Y + br * k)} ${num(R - br * k)} ${num(Y)} ${num(R - br)} ${num(Y)} c ` : '') +
+      `${num(x + bl)} ${num(Y)} l ` +
+      (bl ? `${num(x + bl * k)} ${num(Y)} ${num(x)} ${num(Y + bl * k)} ${num(x)} ${num(Y + bl)} c ` : '') +
+      `${num(x)} ${num(T - tl)} l ` +
+      (tl ? `${num(x)} ${num(T - tl * k)} ${num(x + tl * k)} ${num(T)} ${num(x + tl)} ${num(T)} c ` : '') +
+      'h\n';
+  }
+  link(href: string, x: number, y: number, w: number, h: number) {
+    const Y = this.H - y;
+    this.annots.push(`<</Type/Annot/Subtype/Link/Rect[${num(x)} ${num(Y - h)} ${num(x + w)} ${num(Y)}]/Border[0 0 0]/A<</S/URI/URI${pdfText(href)}>>>>`);
+  }
+  font(f: Face): string {
+    let n = this.r.fonts.get(f);
+    if (!n) this.r.fonts.set(f, (n = 'F' + (this.r.fonts.size + 1)));
+    return n;
+  }
+}
+
+const radii = (s: Record<string, any>, w: number) =>
+  ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map((c) => len(s['border' + c + 'Radius'], w) || 0);
+
+const draw = (cv: Canvas, b: Box, ox: number, oy: number) => {
+  const s = b.s;
+  const x = ox + b.x;
+  const y = oy + b.y;
+  const op = typeof s.opacity === 'number' && s.opacity < 1 ? s.opacity : 1;
+  const clip = s.overflow === 'hidden';
+  const wrapQ = op < 1 || clip;
+  if (wrapQ) cv.q();
+  if (op < 1) {
+    let g = cv.r.gs.get(op);
+    if (!g) cv.r.gs.set(op, (g = 'G' + (cv.r.gs.size + 1)));
+    cv.s += `/${g} gs\n`;
+  }
+  const R = radii(s, b.w);
+  const bg = color(s.backgroundColor);
+  if (bg) {
+    cv.col(bg, false);
+    cv.rect(x, y, b.w, b.h, R);
+    cv.s += 'f\n';
+  }
+  const B = borders(s);
+  if (B[0] || B[1] || B[2] || B[3]) {
+    const C = ['Top', 'Right', 'Bottom', 'Left'].map((k) => s['border' + k + 'Color'] || 'black');
+    const S = ['Top', 'Right', 'Bottom', 'Left'].map((k) => s['border' + k + 'Style'] || 'solid');
+    const same = B.every((v) => v === B[0]) && C.every((v) => v === C[0]) && S.every((v) => v === S[0]);
+    if (same || R.some((r) => r)) {
+      const c = color(C[0]);
+      if (c) {
+        cv.col(c, true);
+        cv.line(B[0], S[0]);
+        const h = B[0] / 2;
+        cv.rect(x + h, y + h, b.w - B[0], b.h - B[0], R.map((r) => Math.max(0, r - h)));
+        cv.s += 'S\n';
+      }
+    } else {
+      const Y = (v: number) => num(cv.H - v);
+      const seg = (i: number, x1: number, y1: number, x2: number, y2: number) => {
+        const c = color(C[i]);
+        if (!B[i] || !c) return;
+        cv.col(c, true);
+        cv.line(B[i], S[i]);
+        cv.s += `${num(x1)} ${Y(y1)} m ${num(x2)} ${Y(y2)} l S\n`;
+      };
+      seg(0, x, y + B[0] / 2, x + b.w, y + B[0] / 2);
+      seg(1, x + b.w - B[1] / 2, y, x + b.w - B[1] / 2, y + b.h);
+      seg(2, x, y + b.h - B[2] / 2, x + b.w, y + b.h - B[2] / 2);
+      seg(3, x + B[3] / 2, y, x + B[3] / 2, y + b.h);
+    }
+  }
+  if (clip) {
+    cv.rect(x + B[3], y + B[0], b.w - B[1] - B[3], b.h - B[0] - B[2], R);
+    cv.s += 'W n\n';
+  }
+  const P = sides(s, 'padding', b.w);
+  const cx = x + P[3] + B[3];
+  const cy = y + P[0] + B[0];
+  const iw = b.w - P[1] - P[3] - B[1] - B[3];
+  const ih = b.h - P[0] - P[2] - B[0] - B[2];
+  if (b.k === 'text') text(cv, b, cx, cy, iw);
+  else if (b.k === 'img' && b.ir!.img) image(cv, b, b.ir!.img, cx, cy, iw, ih);
+  for (const c of b.c) draw(cv, c, x, y);
+  if (b.href && b.k !== 'text') cv.link(b.href, x, y, b.w, b.h);
+  if (wrapQ) cv.Q();
+};
+
+const image = (cv: Canvas, b: Box, img: Img, x: number, y: number, w: number, h: number) => {
+  let n = cv.r.imgs.get(img);
+  if (!n) cv.r.imgs.set(img, (n = 'I' + (cv.r.imgs.size + 1)));
+  const was = cv.r.size.get(img);
+  const fit = b.s.objectFit || 'fill';
+  let dw = w;
+  let dh = h;
+  if (fit !== 'fill') {
+    const sc = fit === 'cover' ? Math.max(w / img.w, h / img.h) : fit === 'none' ? 1 : Math.min(w / img.w, h / img.h, fit === 'scale-down' ? 1 : Infinity);
+    dw = img.w * sc;
+    dh = img.h * sc;
+  }
+  cv.r.size.set(img, [Math.max(dw, was?.[0] || 0), Math.max(dh, was?.[1] || 0)]);
+  const dx = x + (w - dw) / 2;
+  const dy = y + (h - dh) / 2;
+  cv.s += 'q\n';
+  if (dw > w + 0.01 || dh > h + 0.01) cv.rect(x, y, w, h), (cv.s += 'W n\n');
+  cv.s += `${num(dw)} 0 0 ${num(dh)} ${num(dx)} ${num(cv.H - dy - dh)} cm /${n} Do\nQ\n`;
+};
+
+const text = (cv: Canvas, b: Box, x0: number, y0: number, iw: number) => {
+  const align = b.inh.textAlign || 'left';
+  let y = y0;
+  let out = 'BT\n';
+  let lx = 0;
+  let ly = 0;
+  let font = '';
+  let ls = 0;
+  let fill = cv.fill;
+  const deco: string[] = [];
+  for (const line of b.lines!) {
+    const toks = line.t;
+    let spaces = 0;
+    if (align === 'justify' && !line.end) for (const t of toks) if (t.k === 1) spaces++;
+    const extra = spaces ? (iw - line.w) / spaces : 0;
+    let x = x0 + (align === 'right' ? iw - line.w : align === 'center' ? (iw - line.w) / 2 : 0);
+    const base = cv.H - (y + line.a);
+    let i = 0;
+    while (i < toks.length) {
+      // a segment: consecutive tokens of one run (split at spaces when justifying)
+      const r = toks[i].r;
+      let t = '';
+      let w = 0;
+      let j = i;
+      for (; j < toks.length && toks[j].r === r; j++) {
+        if (extra && toks[j].k === 1) {
+          if (j > i) break;
+          w += toks[j].w + extra;
+          j++;
+          break;
+        }
+        t += toks[j].t;
+        w += toks[j].w;
+      }
+      if (t) {
+        const f = r.f.face!;
+        const fn = `/${cv.font(f)} ${num(r.size)} Tf\n`;
+        if (fn !== font) (out += fn), (font = fn);
+        if (r.ls !== ls) (out += num(r.ls) + ' Tc\n'), (ls = r.ls);
+        if (r.c) {
+          const c = r.c;
+          const v = c[0] === c[1] && c[1] === c[2] ? num(c[0]) + ' g' : `${num(c[0])} ${num(c[1])} ${num(c[2])} rg`;
+          if (v !== fill) (out += v + '\n'), (fill = v);
+        }
+        out += `${num(x - lx)} ${num(base - ly)} Td ${f.enc(t)}Tj\n`;
+        lx = x;
+        ly = base;
+        if ((r.u || r.st) && r.dc) {
+          const th = Math.max(0.5, r.size * 0.05);
+          const dy = r.u ? -r.size * 0.12 : r.size * 0.28;
+          const c = r.dc;
+          deco.push(`${num(c[0])} ${num(c[1])} ${num(c[2])} RG ${num(th)} w ${num(x)} ${num(base + dy)} m ${num(x + w)} ${num(base + dy)} l S`);
+        }
+        if (r.href || b.href) cv.link((r.href || b.href)!, x, y, w, line.h);
+      }
+      x += w;
+      i = j;
+    }
+    y += line.h;
+  }
+  if (out.length > 3) {
+    cv.s += out + 'ET\n';
+    cv.fill = fill;
+  }
+  if (deco.length) {
+    cv.q();
+    cv.s += deco.join('\n') + '\n';
+    cv.Q();
+  }
+};
+
+// document -------------------------------------------------------------------
+
+const rebuild = (ctx: Ctx, b: Box, info: PageInfo) => {
+  for (const c of b.c) {
+    if (c.p.render) c.k === 'text' ? ctx.text(c, info) : ctx.kids(c, c.p.render(info), info);
+    rebuild(ctx, c, info);
+  }
+};
+
+export interface Meta {
+  title?: string;
+  author?: string;
+  subject?: string;
+  keywords?: string;
+  creator?: string;
+  producer?: string;
+  language?: string;
+}
+
+export const write = (ctx: Ctx, meta: Meta, pages: Box[], env: Env, dpi: number | false, q: number): P<{ w: Writer; root: number; info: number }> => {
+  const w = new Writer();
+  const pagesId = w.ref();
+  const res: Res = { fonts: new Map(), imgs: new Map(), gs: new Map(), size: new Map() };
+  const docs: [Box, number, number, Box[]][] = pages.map((p) => {
+    const [W, H] = pageSize(p.p);
+    return [p, W, H, paginate(p, W, H)];
+  });
+  const total = docs.reduce((n, a) => n + a[3].length, 0);
+  const kids: number[] = [];
+  let n = 0;
+  const [W0, H0] = docs.length ? [docs[0][1], docs[0][2]] : [595.28, 841.89];
+  for (const [tpl, W, H, frags] of docs) {
+    frags.forEach((pg, sub) => {
+      const info: PageInfo = { pageNumber: ++n, totalPages: total, subPageNumber: sub + 1, subPageTotalPages: frags.length };
+      // fixed elements are rebuilt per page so page-number render props are fresh
+      pg = { ...pg, c: pg.c.map((c) => (c.fixed ? ctx.box(c.t, c.p, tpl.inh, info) || c : c)) };
+      rebuild(ctx, pg, info);
+      layout(pg, W, H);
+      const cv = new Canvas(H, res);
+      draw(cv, pg, 0, 0);
+      const content = w.stream('', latin1(cv.s));
+      const annots = cv.annots.map((a) => w.put(a) + ' 0 R').join(' ');
+      const box = W !== W0 || H !== H0 ? `/MediaBox[0 0 ${num(W)} ${num(H)}]` : '';
+      kids.push(w.put(`<</Type/Page/Parent ${pagesId} 0 R${box}/Contents ${content} 0 R${annots ? `/Annots[${annots}]` : ''}>>`));
+    });
+  }
+  const dict = (m: Map<any, string>, f: (k: any, name: string) => number) => {
+    let s = '';
+    for (const [k, name] of m) s += `/${name} ${f(k, name)} 0 R`;
+    return s;
+  };
+  let tag = 0;
+  const fonts = dict(res.fonts, (f: Face) => f.emit(w, 'FEATH' + String.fromCharCode(65 + (tag++ % 26))));
+  const list = [...res.imgs.keys()];
+  return then(all(list.map((i) => (dpi ? fit(i, ...res.size.get(i)!, dpi, q, env, env.shrink) : i))), (fitted) => {
+  const imgs = dict(res.imgs, (i: Img) => emitImg(w, fitted[list.indexOf(i)]));
+  const gs = dict(res.gs, (o: number) => w.put(`<</ca ${num(o)}/CA ${num(o)}>>`));
+  const r = (fonts ? `/Font<<${fonts}>>` : '') + (imgs ? `/XObject<<${imgs}>>` : '') + (gs ? `/ExtGState<<${gs}>>` : '');
+  w.put(`<</Type/Pages/Kids[${kids.map((k) => k + ' 0 R').join(' ')}]/Count ${kids.length}/MediaBox[0 0 ${num(W0)} ${num(H0)}]/Resources<<${r}>>>>`, pagesId);
+  let info = '';
+  for (const [k, v] of [['Title', meta.title], ['Author', meta.author], ['Subject', meta.subject], ['Keywords', meta.keywords], ['Creator', meta.creator], ['Producer', meta.producer]])
+    if (v) info += `/${k}${pdfText(v)}`;
+  const root = w.put(
+    `<</Type/Catalog/Pages ${pagesId} 0 R${meta.title ? '/ViewerPreferences<</DisplayDocTitle true>>' : ''}${meta.language ? '/Lang' + pdfText(meta.language) : ''}>>`,
+  );
+  return { w, root, info: info ? w.put(`<<${info}>>`) : 0 };
+  });
+};

@@ -1,0 +1,216 @@
+# featherpdf
+
+The lightest PDF generator for JavaScript. Write documents in JSX with the
+components you know from react-pdf, and get small files back, fast, in the
+browser and on Node.
+
+- **18 KB gzipped** in the browser (15 KB if you only use the built-in fonts).
+  react-pdf is 464 KB.
+- **3-20x faster** than react-pdf, pdfmake and jsPDF on the same document,
+  and about 1-13 ms when you render the same layout again.
+- **Small files.** Images are sized to how big they print, JPEG metadata is
+  removed, fonts are cut down to the letters you use, and the file structure
+  itself is compressed.
+- **No dependencies.** Compression comes from the platform (`CompressionStream`
+  in browsers, `zlib` on Node), so nothing is bundled for it.
+- **Filenames that work.** Downloads, new tabs, uploads and Express responses
+  all carry the name you choose, never `blob` or a random id.
+
+```bash
+npm install featherpdf
+```
+
+## Example
+
+```jsx
+import { Document, Page, View, Text, Image, StyleSheet } from 'featherpdf';
+
+const s = StyleSheet.create({
+  page: { padding: 40, fontSize: 10 },
+  row: { flexDirection: 'row', borderBottom: '1 solid #e6e4de', paddingVertical: 5 },
+});
+
+const Report = ({ items }) => (
+  <Document title="Monthly report">
+    <Page size="A4" style={s.page}>
+      <Image src="/logo.png" style={{ width: 120 }} />
+      {items.map((it) => (
+        <View key={it.id} style={s.row} wrap={false}>
+          <Text style={{ flex: 1 }}>{it.name}</Text>
+          <Text style={{ width: 70, textAlign: 'right' }}>{it.total}</Text>
+        </View>
+      ))}
+      <Text fixed style={{ position: 'absolute', bottom: 20, left: 0, right: 0, textAlign: 'center' }}
+        render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`} />
+    </Page>
+  </Document>
+);
+```
+
+### In the browser
+
+```js
+import { download, open, toFile, toBlob } from 'featherpdf';
+
+await download(<Report items={items} />, 'Report – March 2026'); // saves "Report – March 2026.pdf"
+open(<Report items={items} />, 'Report – March 2026');            // new tab titled with the name
+const file = await toFile(<Report items={items} />, 'report');    // File named "report.pdf"
+form.append('file', file);                                        // the server sees "report.pdf", not "blob"
+```
+
+Call `open` inside the click handler: the tab opens straight away, so popup
+blockers allow it, and fills in when the PDF is ready.
+
+### On Node and Express
+
+```js
+import { renderToBuffer, sendPdf } from 'featherpdf';
+
+app.get('/reports/:id.pdf', async (req, res) => {
+  const items = await loadItems(req.params.id);
+  await sendPdf(res, <Report items={items} />, `Report ${req.params.id}`, { inline: true });
+});
+
+const buffer = await renderToBuffer(<Report items={items} />);
+```
+
+`sendPdf` sets `Content-Type`, `Content-Length` and a `Content-Disposition`
+header that keeps non-English names intact (`filename*=UTF-8''…`) with a
+plain fallback for old clients. Use `contentDisposition(name)` to build the
+header yourself.
+
+No React on your server? Use featherpdf's own JSX runtime by setting
+`"jsxImportSource": "featherpdf"` in `tsconfig.json`, or the
+`/** @jsxImportSource featherpdf */` comment. Same markup, no React.
+
+## Moving from react-pdf
+
+Change the import. `Document`, `Page`, `View`, `Text`, `Image`, `Link`,
+`StyleSheet`, `Font.register`, `pdf()`, `renderToBuffer`, `renderToStream`
+and `renderToFile` keep their react-pdf names and behaviour.
+
+Components are called as plain functions, without the React reconciler (that
+alone is 255 KB of react-pdf). Context works. If your PDF components use hooks,
+turn them on once:
+
+```js
+import React from 'react';
+import { enableHooks } from 'featherpdf';
+enableHooks(React); // useMemo, useContext, useId… work; setState and effects do nothing in a PDF
+```
+
+## What makes the files small
+
+| | |
+|---|---|
+| Images sized to print | Each image is downsampled to 300 DPI of the size it's drawn at (`dpi` option). A 4000 px phone photo shown 6 cm wide becomes about 700 px. Browsers do this with their own image engine. On Node it uses `sharp` if your app has it installed, and otherwise leaves the image as is. |
+| JPEG copied, not re-encoded | JPEGs that are already small enough go in byte for byte, minus EXIF, XMP, colour profiles, embedded thumbnails and comments. |
+| PNG copied when opaque | PDF reads PNG's own compressed rows, so opaque PNGs aren't decoded at all. Transparent PNGs are split into colour and alpha once. A fully opaque alpha channel is dropped, and grey-only images are stored as one channel. |
+| Each image stored once | The same picture used on every page is stored once. Prepared images are cached between renders, so a logo on 10,000 documents is processed once. |
+| Fonts subset | Only the letters a document uses are embedded, without hinting. A custom font typically adds 3-15 KB. The built-in fonts (Helvetica, Times, Courier) add nothing. |
+| Compact structure | PDF 1.5 object and cross-reference streams, one shared resource dictionary, and the shortest drawing operators. A one-page text document is about 1 KB. |
+
+Output is deterministic: the same input gives the same bytes, so files can be
+cached and compared.
+
+## Benchmarks
+
+The same two-page document in each library: a logo with transparency, a
+1200x800 photo, a custom TrueType font in regular and bold, a table and page
+numbers. Node 22 on an Apple Silicon Mac. Run `npm run bench` and
+`npm run bundles` to reproduce. The PDFs are written to `bench/out/` so you
+can compare them.
+
+**Browser bundle** (esbuild, minified; React not counted)
+
+| library | minified | gzip |
+|---|---|---|
+| @react-pdf/renderer 4.9 | 1268 KB | 464 KB |
+| pdfmake 0.3 (without its usual 800 KB font file) | 869 KB | 321 KB |
+| jsPDF 4.2 + jspdf-autotable 5.0 | 834 KB | 256 KB |
+| **featherpdf** | **42 KB** | **18 KB** |
+
+**Render time** (median)
+
+| rows | pages | react-pdf | pdfmake | jsPDF + autotable | featherpdf | featherpdf, same layout again |
+|---|---|---|---|---|---|---|
+| 10 | 1 | 19 ms | 33 ms | 44 ms | **6.6 ms** | **1.3 ms** |
+| 40 | 2 | 41 ms | 36 ms | 51 ms | **7.6 ms** | **2.3 ms** |
+| 200 | 7 | 246 ms | 61 ms | 66 ms | **16 ms** | **12 ms** |
+
+featherpdf's first render of a new photo also spends about 50 ms
+downsampling it. That happens once per image and size, and is cached. Pass
+`dpi: false` to skip it.
+
+**File size**
+
+| rows | react-pdf | pdfmake | jsPDF + autotable | featherpdf (images as given) | featherpdf |
+|---|---|---|---|---|---|
+| 10 | 402 KB | 402 KB | 447 KB | 370 KB | **89 KB** |
+| 40 | 406 KB | 407 KB | 450 KB | 372 KB | **90 KB** |
+| 200 | 424 KB | 431 KB | 467 KB | 380 KB | **99 KB** |
+
+A text-only page with the built-in font: react-pdf 4.8 KB, featherpdf 1.7 KB.
+With a custom font: 19.7 KB and 5.1 KB (`node bench/sizes.ts`).
+
+## API
+
+| | Browser | Node |
+|---|---|---|
+| `render(doc, opts?)` | `Promise<Uint8Array>` | `Promise<Uint8Array>` |
+| `toBlob(doc, opts?)` | `Promise<Blob>` | |
+| `toFile(doc, filename)` | named `File` for uploads | |
+| `download(doc, filename)` | saves the file | |
+| `open(doc, filename)` | new tab titled `filename` | |
+| `renderToBuffer(doc, opts?)` | | `Promise<Buffer>` |
+| `renderSync(doc, opts?)` | | `Buffer`, without awaiting (local fonts and images only) |
+| `renderToStream`, `renderToFile` | | react-pdf compatible |
+| `sendPdf(res, doc, filename, { inline })` | | Express / Node http |
+| `safeFilename(name)`, `contentDisposition(name, inline)` | both | both |
+
+`download`, `open` and `toFile` also accept bytes or a Blob you already have.
+
+Options: `filename` (becomes the document title when it has none, so viewers
+show it instead of an id), `dpi` (default 300, `false` to keep images
+untouched), `quality` (JPEG quality for downsampled photos, default 0.85).
+
+Image sources: URL, data URL, file path (Node), `Uint8Array`, `ArrayBuffer`,
+`Blob`, `{ uri, method, headers, body }`, or a function returning one. JPEG
+and PNG. An image that fails to load is skipped with a warning, so the rest
+of the document still renders.
+
+## What's supported
+
+- **Layout:** flexbox (`flexDirection`, `flexGrow`, `flexShrink`, `flexBasis`,
+  `justifyContent`, `alignItems`, `alignSelf`, `gap`, min/max sizes),
+  absolute and relative positioning, percentages, `pt` / `in` / `mm` / `cm`.
+- **Box styles:** margin, padding, borders (per side, solid, dashed or
+  dotted, rounded), background, opacity, `overflow: hidden`.
+- **Text:** font family, size, weight and style; colour; alignment including
+  justify; line height; letter spacing; underline and line-through; text
+  transform; nested styled text; inline links; `maxLines`.
+- **Pages:** sizes A3-A6, Letter, Legal, Tabloid, Executive or custom;
+  landscape; automatic page breaks; `break`; `wrap={false}`; `fixed`
+  headers and footers; `render` props with page numbers; orphans and widows.
+- **Document:** title, author, subject, keywords, creator, language.
+
+Not yet: `Svg`, `Canvas` and `Note`; `flexWrap`; hyphenation; emoji images;
+text shaping for scripts that need it (Arabic, Devanagari, Tamil and others;
+Latin, Greek, Cyrillic, CJK and other simple scripts work with a font that
+contains them); internal links; `.otf`/`.woff` fonts (use `.ttf`); interlaced
+PNGs. Open an issue if you need one of these.
+
+## Development
+
+```bash
+npm test          # node --test, no build needed
+npm run build     # dist/ + size report
+npm run bench     # featherpdf vs react-pdf, pdfmake and jsPDF
+```
+
+## Licence and name
+
+MIT. See [LICENSE](LICENSE).
+
+"featherpdf" and its logo are not covered by the licence. Forks and
+redistributions should use a different name.

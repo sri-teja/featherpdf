@@ -1,0 +1,72 @@
+{
+  "name": "featherpdf",
+  "version": "0.1.0",
+  "description": "The lightest PDF generator: write documents in JSX, get small PDFs fast, in the browser and on Node.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "node": {
+        "types": "./dist/node.d.ts",
+        "import": "./dist/node.js",
+        "require": "./dist/node.cjs"
+      },
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./jsx-runtime": {
+      "types": "./dist/jsx-runtime.d.ts",
+      "default": "./dist/jsx-runtime.js"
+    },
+    "./jsx-dev-runtime": {
+      "types": "./dist/jsx-runtime.d.ts",
+      "default": "./dist/jsx-runtime.js"
+    }
+  },
+  "main": "./dist/node.cjs",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "node scripts/build.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "bench": "node bench/bench.ts",
+    "prepare": "npm run build",
+    "bundles": "node bench/bundles.ts",
+    "fixtures": "node scripts/fixtures.ts"
+  },
+  "keywords": [
+    "pdf",
+    "react-pdf",
+    "jsx",
+    "pdf-generator",
+    "lightweight",
+    "express"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sri-teja/featherpdf.git"
+  },
+  "homepage": "https://github.com/sri-teja/featherpdf#readme",
+  "bugs": {
+    "url": "https://github.com/sri-teja/featherpdf/issues"
+  },
+  "devDependencies": {
+    "@react-pdf/renderer": "^4.9.2",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "esbuild": "^0.28.2",
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.9",
+    "pdfmake": "^0.3.16",
+    "react": "^19.3.1",
+    "sharp": "^0.35.6",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,291 @@
+// Images, the usual cause of bloated PDFs. Rules:
+// - JPEG is copied byte for byte (never re-encoded), minus EXIF, XMP, ICC,
+//   embedded thumbnails and comments, which can be most of a phone photo.
+// - Opaque PNG data is copied straight in: PDF reads PNG's own compressed rows.
+// - PNG with transparency is split into colour + alpha once; a fully opaque
+//   alpha channel is dropped and grey-only colour is stored as one channel.
+// - The same picture is stored once per document, and prepared images are
+//   cached between renders, so a logo on 10,000 documents is processed once.
+
+import type { Deflate, Writer } from './pdf.ts';
+import { concat, fail, fnv, then, type P } from './util.ts';
+
+export interface Img {
+  w: number;
+  h: number;
+  d: string;
+  b: Uint8Array;
+  m?: { d: string; b: Uint8Array };
+  /** original file, kept so the image can be downsampled to its printed size */
+  raw?: Uint8Array;
+  jpg?: boolean;
+  small?: Map<string, P<Img>>;
+}
+
+/** Re-encode an image at a smaller pixel size; undefined when the platform can't. */
+export type Shrink = (raw: Uint8Array, jpg: boolean, w: number, h: number, quality: number) => P<Uint8Array | undefined>;
+
+export interface Codec {
+  deflate: Deflate;
+  inflate: (d: Uint8Array) => P<Uint8Array>;
+}
+
+const u16 = (b: Uint8Array, p: number) => (b[p] << 8) | b[p + 1];
+const u32 = (b: Uint8Array, p: number) => ((b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3]) >>> 0;
+
+const XO = '/Type/XObject/Subtype/Image';
+
+export const emitImg = (w: Writer, i: Img): number => {
+  const m = i.m ? `/SMask ${w.stream(i.m.d, i.m.b, false)} 0 R` : '';
+  return w.stream(i.d + m, i.b, false);
+};
+
+const jpeg = (b: Uint8Array): Img => {
+  const keep: Uint8Array[] = [b.subarray(0, 2)];
+  let p = 2;
+  let w = 0;
+  let h = 0;
+  let c = 3;
+  let adobe = false;
+  while (p < b.length - 3) {
+    if (b[p] !== 0xff) fail('corrupt JPEG');
+    const m = b[p + 1];
+    if (m === 0xff) {
+      p++;
+      continue;
+    }
+    const len = u16(b, p + 2);
+    if (m === 0xda) {
+      keep.push(b.subarray(p)); // start of scan: the rest is image data
+      break;
+    }
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
+      h = u16(b, p + 5);
+      w = u16(b, p + 7);
+      c = b[p + 9];
+    }
+    const app = m >= 0xe0 && m <= 0xef;
+    if (m === 0xee) adobe = true;
+    // drop APPn (EXIF, XMP, ICC, thumbnails) and comments; keep Adobe for CMYK
+    if (!(app && m !== 0xee) && m !== 0xfe) keep.push(b.subarray(p, p + 2 + len));
+    p += 2 + len;
+  }
+  if (!w) fail('JPEG has no frame header');
+  const cs = c === 1 ? '/DeviceGray' : c === 4 ? '/DeviceCMYK' : '/DeviceRGB';
+  const dec = c === 4 && adobe ? '/Decode[1 0 1 0 1 0 1 0]' : '';
+  return { w, h, d: `${XO}/Width ${w}/Height ${h}/ColorSpace${cs}/BitsPerComponent 8${dec}/Filter/DCTDecode`, b: concat(keep) };
+};
+
+const paeth = (a: number, b: number, c: number) => {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+};
+
+/** Undo PNG row filters in place. */
+const unfilter = (raw: Uint8Array, h: number, stride: number, bpp: number): Uint8Array => {
+  const out = new Uint8Array(h * stride);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)];
+    const s = y * (stride + 1) + 1;
+    const o = y * stride;
+    const up = o - stride;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? out[o + x - bpp] : 0;
+      const b = y ? out[up + x] : 0;
+      const c = y && x >= bpp ? out[up + x - bpp] : 0;
+      const v = raw[s + x];
+      out[o + x] = f === 0 ? v : f === 1 ? v + a : f === 2 ? v + b : f === 3 ? v + ((a + b) >> 1) : v + paeth(a, b, c);
+    }
+  }
+  return out;
+};
+
+/** Pick None/Sub/Up per row (smallest sum of residuals), PNG-style, then deflate. */
+const pack = (px: Uint8Array, h: number, stride: number, bpp: number, deflate: Deflate): P<Uint8Array> => {
+  const out = new Uint8Array(h * (stride + 1));
+  for (let y = 0; y < h; y++) {
+    const r = y * stride;
+    let s0 = 0;
+    let s1 = 0;
+    let s2 = 0;
+    for (let x = 0; x < stride; x++) {
+      const v = px[r + x];
+      s0 += v < 128 ? v : 256 - v;
+      const d1 = (v - (x >= bpp ? px[r + x - bpp] : 0)) & 255;
+      s1 += d1 < 128 ? d1 : 256 - d1;
+      const d2 = (v - (y ? px[r - stride + x] : 0)) & 255;
+      s2 += d2 < 128 ? d2 : 256 - d2;
+    }
+    const f = s0 <= s1 && s0 <= s2 ? 0 : s1 <= s2 ? 1 : 2;
+    const o = y * (stride + 1);
+    out[o] = f;
+    for (let x = 0; x < stride; x++) {
+      const v = px[r + x];
+      out[o + 1 + x] = f === 0 ? v : f === 1 ? v - (x >= bpp ? px[r + x - bpp] : 0) : v - (y ? px[r - stride + x] : 0);
+    }
+  }
+  return deflate(out);
+};
+
+const parms = (colors: number, bits: number, w: number) =>
+  `/DecodeParms<</Predictor 15/Colors ${colors}/BitsPerComponent ${bits}/Columns ${w}>>/Filter/FlateDecode`;
+
+const png = (b: Uint8Array, z: Codec): P<Img> => {
+  let p = 8;
+  let w = 0;
+  let h = 0;
+  let bd = 8;
+  let ct = 0;
+  let il = 0;
+  let plte: Uint8Array | undefined;
+  let trns: Uint8Array | undefined;
+  const idat: Uint8Array[] = [];
+  while (p + 8 <= b.length) {
+    const len = u32(b, p);
+    const t = String.fromCharCode(b[p + 4], b[p + 5], b[p + 6], b[p + 7]);
+    const d = b.subarray(p + 8, p + 8 + len);
+    if (t === 'IHDR') (w = u32(d, 0)), (h = u32(d, 4)), (bd = d[8]), (ct = d[9]), (il = d[12]);
+    else if (t === 'PLTE') plte = d;
+    else if (t === 'tRNS') trns = d;
+    else if (t === 'IDAT') idat.push(d);
+    else if (t === 'IEND') break;
+    p += 12 + len;
+  }
+  if (il) fail('interlaced PNGs are not supported; re-save the image without interlacing');
+  const data = idat.length === 1 ? idat[0] : concat(idat);
+  const ch = ct === 6 ? 4 : ct === 4 ? 2 : ct === 2 ? 3 : 1;
+  const colors = ct === 2 || ct === 6 ? 3 : 1;
+  let hex = '';
+  if (plte) for (const x of plte) hex += x.toString(16).padStart(2, '0');
+  const cs = ct === 3 ? `[/Indexed/DeviceRGB ${plte!.length / 3 - 1}<${hex}>]` : colors === 3 ? '/DeviceRGB' : '/DeviceGray';
+  const head = `${XO}/Width ${w}/Height ${h}/ColorSpace`;
+
+  if (ct !== 4 && ct !== 6 && !(ct === 3 && trns)) {
+    // opaque (or colour-keyed): PDF decodes PNG's own compressed rows directly
+    let mask = '';
+    if (trns && ct === 0) mask = `/Mask[${u16(trns, 0)} ${u16(trns, 0)}]`;
+    if (trns && ct === 2) mask = `/Mask[${[0, 0, 2, 2, 4, 4].map((o) => u16(trns!, o)).join(' ')}]`;
+    return { w, h, d: `${head}${cs}/BitsPerComponent ${bd}${parms(ch === 3 ? 3 : 1, bd, w)}${mask}`, b: data };
+  }
+
+  return then(z.inflate(data), (raw) => {
+    const stride = Math.ceil((w * ch * bd) / 8);
+    const px = unfilter(raw, h, stride, Math.max(1, (ch * bd) >> 3));
+    const n = w * h;
+    const alpha = new Uint8Array(n);
+    let opaque = true;
+    if (ct === 3) {
+      // palette with transparency: colour keeps its indices, alpha comes from tRNS
+      for (let y = 0, i = 0; y < h; y++)
+        for (let x = 0; x < w; x++, i++) {
+          const bit = x * bd;
+          const idx = (px[y * stride + (bit >> 3)] >> (8 - bd - (bit & 7))) & ((1 << bd) - 1);
+          const a = idx < trns!.length ? trns![idx] : 255;
+          alpha[i] = a;
+          if (a !== 255) opaque = false;
+        }
+      const color = pack(px, h, stride, 1, z.deflate);
+      const am = opaque ? undefined : pack(alpha, h, w, 1, z.deflate);
+      return then(color, (cb) =>
+        then(am as P<Uint8Array | undefined>, (ab) => ({
+          w, h, d: `${head}${cs}/BitsPerComponent ${bd}${parms(1, bd, w)}`, b: cb,
+          m: ab && { d: `${head}/DeviceGray/BitsPerComponent 8${parms(1, 8, w)}`, b: ab },
+        })),
+      );
+    }
+    // grey+alpha or RGBA, 8 or 16 bit: keep the high byte of 16-bit samples
+    const step = bd === 16 ? 2 : 1;
+    const nc = ch - 1;
+    const col = new Uint8Array(n * nc);
+    let grey = nc === 3;
+    for (let i = 0, s = 0; i < n; i++) {
+      for (let k = 0; k < nc; k++, s += step) col[i * nc + k] = px[s];
+      const a = px[s];
+      s += step;
+      alpha[i] = a;
+      if (a !== 255) opaque = false;
+      if (grey && (col[i * 3] !== col[i * 3 + 1] || col[i * 3] !== col[i * 3 + 2])) grey = false;
+    }
+    let cc = nc;
+    let cb = col;
+    if (grey) {
+      cb = new Uint8Array(n);
+      for (let i = 0; i < n; i++) cb[i] = col[i * 3];
+      cc = 1;
+    }
+    const color = pack(cb, h, w * cc, cc, z.deflate);
+    const am = opaque ? undefined : pack(alpha, h, w, 1, z.deflate);
+    return then(color, (c) =>
+      then(am as P<Uint8Array | undefined>, (ab) => ({
+        w, h, d: `${head}${cc === 3 ? '/DeviceRGB' : '/DeviceGray'}/BitsPerComponent 8${parms(cc, 8, w)}`, b: c,
+        m: ab && { d: `${head}/DeviceGray/BitsPerComponent 8${parms(1, 8, w)}`, b: ab },
+      })),
+    );
+  });
+};
+
+export const decode = (b: Uint8Array, z: Codec): P<Img> =>
+  then(
+    b[0] === 0xff && b[1] === 0xd8 ? jpeg(b) : b[0] === 0x89 && b[1] === 0x50 ? png(b, z) : fail('unsupported image format (use JPEG or PNG)'),
+    (i) => ({ ...i, raw: b, jpg: b[0] === 0xff }),
+  );
+
+/**
+ * The image at no more than `dpi` for the size it is drawn at (in points).
+ * Falls back to the original when it is already small enough or can't be resized.
+ */
+export const fit = (i: Img, w: number, h: number, dpi: number, q: number, z: Codec, shrink?: Shrink): P<Img> => {
+  const tw = Math.ceil((w * dpi) / 72);
+  const th = Math.ceil((h * dpi) / 72);
+  const s = Math.max(tw / i.w, th / i.h);
+  if (!shrink || !i.raw || s > 0.9) return i;
+  const pw = Math.max(1, Math.round(i.w * s));
+  const ph = Math.max(1, Math.round(i.h * s));
+  const key = pw + 'x' + ph + '@' + q;
+  const small = (i.small ||= new Map());
+  let r = small.get(key);
+  if (!r) {
+    r = then(shrink(i.raw, !!i.jpg, pw, ph, q), (b) =>
+      b ? then(decode(b, z), (n) => (n.b.length + (n.m?.b.length || 0) < i.b.length + (i.m?.b.length || 0) ? n : i)) : i,
+    );
+    small.set(key, r);
+  }
+  return r;
+};
+
+// Prepared images survive between renders: bounded, oldest out first.
+const cache = new Map<string, P<Img>>();
+const ids = new WeakMap<object, string>();
+const MAX = 64;
+
+export const imageKey = (src: unknown): string | undefined => {
+  if (typeof src === 'string') return src.length > 256 ? 'd' + src.length + ':' + fnv(new TextEncoder().encode(src)) : src;
+  if (src && typeof src === 'object') {
+    let k = ids.get(src);
+    if (!k) {
+      const b = src instanceof ArrayBuffer ? new Uint8Array(src) : ArrayBuffer.isView(src) ? new Uint8Array(src.buffer, src.byteOffset, src.byteLength) : undefined;
+      if (!b) return undefined;
+      k = 'b' + b.length + ':' + fnv(b);
+      ids.set(src, k);
+    }
+    return k;
+  }
+  return undefined;
+};
+
+export const cached = (key: string | undefined, make: () => P<Img>): P<Img> => {
+  if (key === undefined) return make();
+  let x = cache.get(key);
+  if (!x) {
+    x = make();
+    if (cache.size >= MAX) cache.delete(cache.keys().next().value!);
+    cache.set(key, x);
+    if (x instanceof Promise) x.catch(() => cache.delete(key));
+  }
+  return x;
+};
+
+export const clearImageCache = () => cache.clear();
