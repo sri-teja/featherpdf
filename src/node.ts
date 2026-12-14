@@ -10,6 +10,11 @@ import type { Shrink } from './image.ts';
 import { fail, isP, type P } from './util.ts';
 
 export * from './common.ts';
+import { setShaperLoader } from './shape.ts';
+
+// harfbuzzjs is optional: found when installed, loaded only for text that needs it
+const HB = 'harfbuzzjs';
+setShaperLoader(() => import(/* @vite-ignore */ /* webpackIgnore: true */ HB));
 export type { RenderOptions } from './core.ts';
 
 const u8 = (b: Buffer | Uint8Array) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
@@ -70,7 +75,16 @@ export const renderSync = (doc: Doc, opts?: RenderOptions): Buffer => {
   return buf(r as Uint8Array);
 };
 
-export const render = (doc: Doc, opts?: RenderOptions): Promise<Uint8Array> => Promise.resolve(core(doc, env, opts));
+/**
+ * Render to bytes, or to a file when given a path (react-pdf's
+ * `ReactPDF.render(doc, filePath, callback?)` works unchanged).
+ */
+export function render(doc: Doc, opts?: RenderOptions): Promise<Uint8Array>;
+export function render(doc: Doc, path: string, cb?: (() => void) | RenderOptions): Promise<Buffer>;
+export function render(doc: Doc, a?: string | RenderOptions, b?: (() => void) | RenderOptions): Promise<Uint8Array> {
+  if (typeof a !== 'string') return Promise.resolve(core(doc, env, a));
+  return renderToFile(doc, a, typeof b === 'object' ? b : undefined).then((r) => (typeof b === 'function' && b(), r));
+}
 
 /** react-pdf compatible. */
 export const renderToStream = (doc: Doc, opts?: RenderOptions): Promise<Readable> => renderToBuffer(doc, opts).then((b) => Readable.from([b]));
@@ -106,3 +120,7 @@ export const pdf = (doc?: Doc) => {
     toString: () => renderToBuffer(d).then((b) => b.toString('latin1')),
   };
 };
+
+import { Document, Font, Image, Link, Page, StyleSheet, Text, View } from './common.ts';
+/** `import ReactPDF from 'featherpdf'` works like react-pdf's default export. */
+export default { render, renderToBuffer, renderToStream, renderToFile, renderSync, pdf, sendPdf, Document, Page, View, Text, Image, Link, StyleSheet, Font };

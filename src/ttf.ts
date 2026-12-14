@@ -4,6 +4,7 @@
 
 import type { Face } from './face.ts';
 import type { Writer } from './pdf.ts';
+import { COMPLEX, RTL, shape, shaperReady, type Glyph } from './shape.ts';
 import { fail, num } from './util.ts';
 
 const EMPTY = new Uint8Array(0);
@@ -27,7 +28,9 @@ class TTF implements Face {
   // per-document subset state (reset by fork)
   map = new Map<number, number>([[0, 0]]);
   gids: number[] = [0];
-  uni: number[] = [0];
+  uni: (number | string)[] = [0];
+  /** shaped text cache, shared by every document */
+  sc = new Map<string, Glyph[]>();
 
   constructor(b: Uint8Array) {
     // a Node Buffer's slice() is a view, not a copy: work on a plain Uint8Array
@@ -153,21 +156,90 @@ class TTF implements Face {
     return (this.adv(this.gid(cp)) * 1000) / this.upm;
   }
 
-  enc(s: string): string {
-    let r = '<';
-    for (const ch of s) {
-      const cp = ch.codePointAt(0)!;
-      const g = this.gid(cp);
-      let n = this.map.get(g);
-      if (n === undefined) {
-        n = this.gids.length;
-        this.map.set(g, n);
-        this.gids.push(g);
-        this.uni.push(cp);
-      }
-      r += n.toString(16).padStart(4, '0');
+  has(cp: number): boolean {
+    return this.gid(cp) !== 0;
+  }
+
+  /** Glyphs for `s` when it needs shaping and HarfBuzz is loaded; otherwise null. */
+  glyphs(s: string): Glyph[] | null {
+    if (!COMPLEX.test(s) || !shaperReady()) return null;
+    let g = this.sc.get(s);
+    if (!g) {
+      if (this.sc.size > 20000) this.sc.clear();
+      this.sc.set(s, (g = shape(this.b, s)));
     }
-    return r + '>';
+    return g;
+  }
+
+  measure(s: string): number | undefined {
+    const gl = this.glyphs(s);
+    if (!gl) return undefined;
+    let w = 0;
+    for (const x of gl) w += x.ax;
+    return (w * 1000) / this.upm;
+  }
+
+  id(g: number, text: number | string): string {
+    if (!g) return '0000'; // missing glyph: never give it text
+    let n = this.map.get(g);
+    if (n === undefined) {
+      n = this.gids.length;
+      this.map.set(g, n);
+      this.gids.push(g);
+      this.uni.push(text);
+    } else if (!this.uni[n] && text) this.uni[n] = text;
+    return n.toString(16).padStart(4, '0');
+  }
+
+  w1000(g: number): number {
+    return Math.round((this.adv(g) * 1000) / this.upm);
+  }
+
+  show(s: string, size: number): string {
+    const gl = this.glyphs(s);
+    if (!gl) {
+      let r = '<';
+      for (const ch of s) {
+        const cp = ch.codePointAt(0)!;
+        r += this.id(this.gid(cp), cp);
+      }
+      return r + '>Tj';
+    }
+    // Shaped: glyph ids in visual order, each cluster's text on its first glyph
+    // (for copy and search), advances and mark offsets as TJ adjustments, and
+    // vertical mark offsets as text rise.
+    const k = 1000 / this.upm;
+    const starts = [...new Set(gl.map((x) => x.c))].sort((a, b) => a - b);
+    const end = (c: number) => starts.find((x) => x > c) ?? s.length;
+    const seen = new Set<number>();
+    let out = '';
+    let tj = '';
+    let adj = 0;
+    let rise = 0;
+    const flush = () => {
+      if (tj) out += `[${tj}]TJ `;
+      tj = '';
+    };
+    for (const x of gl) {
+      const r = Math.round((x.dy * k * size) / 10) / 100;
+      if (r !== rise) {
+        if (adj) (tj += num(adj)), (adj = 0);
+        flush();
+        out += `${num(r)} Ts `;
+        rise = r;
+      }
+      const dx = Math.round(x.dx * k);
+      adj -= dx;
+      if (adj) (tj += num(adj)), (adj = 0);
+      const first = !seen.has(x.c);
+      seen.add(x.c);
+      tj += '<' + this.id(x.g, first ? s.slice(x.c, end(x.c)) : 0) + '>';
+      adj = this.w1000(x.g) - Math.round(x.ax * k) + dx;
+    }
+    flush();
+    if (rise) out += '0 Ts';
+    else out = out.trimEnd();
+    return out;
   }
 
   fork(): Face {
@@ -176,6 +248,11 @@ class TTF implements Face {
     f.gids = [0];
     f.uni = [0];
     return f;
+  }
+
+  /** right-to-left text in this string? */
+  rtl(s: string): boolean {
+    return RTL.test(s);
   }
 
   emit(w: Writer, tag: string): number {
@@ -269,7 +346,7 @@ class TTF implements Face {
       `<</Type/FontDescriptor/FontName/${name}/Flags ${this.ital ? 68 : 4}/FontBBox[${this.box.join(' ')}]/ItalicAngle ${num(this.ital)}/Ascent ${Math.round(this.asc * 1000)}/Descent ${Math.round(this.desc * 1000)}/CapHeight ${this.cap}/StemV 80/FontFile2 ${ff} 0 R>>`,
     );
     let ws = '';
-    for (let i = 0; i < n; i++) ws += Math.round((this.adv(gids[i]) * 1000) / this.upm) + ' ';
+    for (let i = 0; i < n; i++) ws += this.w1000(gids[i]) + ' ';
     const cid = w.put(
       `<</Type/Font/Subtype/CIDFontType2/BaseFont/${name}/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/FontDescriptor ${fd} 0 R/W[0[${ws}]]/CIDToGIDMap/Identity>>`,
     );
@@ -309,9 +386,15 @@ const hex4 = (n: number) => n.toString(16).padStart(4, '0');
 const utf16 = (cp: number) =>
   cp > 0xffff ? hex4(0xd800 + ((cp - 0x10000) >> 10)) + hex4(0xdc00 + ((cp - 0x10000) & 0x3ff)) : hex4(cp);
 
-const toUnicode = (uni: number[]): Uint8Array => {
+const toUnicode = (uni: (number | string)[]): Uint8Array => {
   const pairs: string[] = [];
-  uni.forEach((cp, i) => cp && pairs.push(`<${hex4(i)}><${utf16(cp)}>`));
+  uni.forEach((u, i) => {
+    if (!u) return;
+    let h = '';
+    if (typeof u === 'number') h = utf16(u);
+    else for (let k = 0; k < u.length; k++) h += hex4(u.charCodeAt(k));
+    if (h) pairs.push(`<${hex4(i)}><${h}>`);
+  });
   let body = '';
   for (let i = 0; i < pairs.length; i += 100) {
     const chunk = pairs.slice(i, i + 100);

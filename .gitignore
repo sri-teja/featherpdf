@@ -5,3 +5,4 @@ dist
 bench/out
 bench/fixtures/photo.png
 .claude
+*.local.ts

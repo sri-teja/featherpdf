@@ -6,6 +6,7 @@ import type { Face } from './face.ts';
 import type { Img } from './image.ts';
 import { weight } from './registry.ts';
 import { color, flat, inherit, unit, type Style } from './style.ts';
+import { COMPLEX } from './shape.ts';
 import { fail } from './util.ts';
 
 export interface FontRef { family: string; w: number; i: boolean; face?: Face }
@@ -14,6 +15,8 @@ export interface ImgRef { src: unknown; img?: Img }
 export interface Run {
   t: string;
   f: FontRef;
+  /** fallback chain (fontFamily lists): each character uses the first font that has it */
+  fb?: FontRef[];
   size: number;
   c: number[] | null;
   ls: number;
@@ -24,7 +27,8 @@ export interface Run {
   href?: string;
 }
 
-export interface Tok { r: Run; t: string; w: number; k: 0 | 1 | 2 } // 0 word, 1 space, 2 newline
+/** k: 0 word, 1 space, 2 newline; g: glued to the previous word (a run change mid-word, no break allowed) */
+export interface Tok { r: Run; t: string; w: number; k: 0 | 1 | 2; g?: boolean }
 export interface Line { t: Tok[]; w: number; h: number; a: number; end: boolean }
 
 export interface Box {
@@ -116,6 +120,8 @@ export class Ctx {
   imgs = new Map<unknown, ImgRef>();
   /** set once loading is done: resolves fonts first seen while drawing (page-number render props) */
   late?: (f: FontRef) => void;
+  /** the document has text that needs shaping (Indic, Arabic...) */
+  cx = false;
 
   font(family: string, w: number, i: boolean): FontRef {
     const k = family + '|' + w + '|' + i;
@@ -140,9 +146,16 @@ export class Ctx {
     else if (tt === 'capitalize') t = t.replace(/(^|\s)\S/g, (m) => m.toUpperCase());
     const lh = s.lineHeight;
     const d = String(s.textDecoration || '');
+    if (!this.cx && COMPLEX.test(t)) this.cx = true;
+    const w = weight(s.fontWeight);
+    const it = s.fontStyle === 'italic' || s.fontStyle === 'oblique';
+    const ff = s.fontFamily || 'Helvetica';
+    const fams = Array.isArray(ff) ? ff : String(ff).includes(',') ? String(ff).split(',') : null;
+    const fb = fams?.map((x: string) => this.font(String(x).trim().replace(/^["']|["']$/g, ''), w, it));
     return {
       t,
-      f: this.font(s.fontFamily || 'Helvetica', weight(s.fontWeight), s.fontStyle === 'italic' || s.fontStyle === 'oblique'),
+      f: fb ? fb[0] : this.font(ff, w, it),
+      fb: fb && fb.length > 1 ? fb : undefined,
       size: typeof s.fontSize === 'number' ? s.fontSize : 18,
       c: color(s.color || 'black'),
       ls: typeof s.letterSpacing === 'number' ? s.letterSpacing : 0,

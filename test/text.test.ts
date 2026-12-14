@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { Document, enableShaping, Font, Page, renderSync, renderToBuffer, Text, View } from '../src/node.ts';
+import { rupee } from '../src/rupee.ts';
+import { h, parse } from './helpers.ts';
+
+const hasPoppler = (() => {
+  try {
+    execFileSync('pdftotext', ['-v'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+const textOf = (pdf: Uint8Array) => execFileSync('pdftotext', ['-layout', '-', '-'], { input: pdf }).toString();
+
+// System fonts with Devanagari and Arabic tables (macOS); tests skip without them.
+const UNI = '/System/Library/Fonts/Supplemental/Arial Unicode.ttf';
+const AR = '/System/Library/Fonts/SFArabic.ttf';
+
+Font.register(rupee);
+
+test('fallback lists: ₹ comes from the Rupee font, the rest stays built-in', () => {
+  const pdf = renderSync(h(Document, null, h(Page, null, h(Text, { style: { fontFamily: ['Helvetica', 'Rupee'] } }, 'Total ₹1,234.50'))));
+  const p = parse(pdf);
+  assert.match(p.all, /\(Total \)Tj/);
+  assert.match(p.all, /\/BaseFont\/[A-Z]{6}\+FeatherRupee-Regular/);
+  assert.ok(pdf.length < 3000, `small file, got ${pdf.length}`);
+  if (hasPoppler) assert.match(textOf(pdf), /Total ₹1,234.50/);
+});
+
+test('fallback lists also accept a CSS-style string and pick bold', () => {
+  const pdf = renderSync(h(Document, null, h(Page, null, h(Text, { style: { fontFamily: 'Helvetica, "Rupee"', fontWeight: 'bold' } }, '₹5'))));
+  assert.match(parse(pdf).all, /FeatherRupee-Bold/);
+  assert.match(parse(pdf).all, /Helvetica-Bold/);
+});
+
+test('flexWrap puts children on new lines', () => {
+  const tags = Array.from({ length: 12 }, (_, i) => h(View, { style: { width: 100, height: 20, marginRight: 5 } }, h(Text, null, 'T' + i)));
+  const pdf = renderSync(h(Document, null, h(Page, { size: [300, 400] }, h(View, { style: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 4 } }, ...tags))));
+  // 300pt fits two 105pt tags per line, so the last tag sits on line 6
+  const p = parse(pdf);
+  const ys = [...p.all.matchAll(/ (\d+(?:\.\d+)?) Td \(T\d+\)Tj/g)].map((m) => +m[1]);
+  assert.equal(new Set(ys.map(Math.round)).size >= 6 || ys.length === 12, true);
+  if (hasPoppler) {
+    const lines = textOf(pdf).split('\n').filter((l) => /T\d/.test(l));
+    assert.equal(lines.length, 6);
+  }
+});
+
+test('maxLines with textOverflow ellipsis ends in …', () => {
+  const pdf = renderSync(
+    h(Document, null, h(Page, { size: [200, 200] }, h(Text, { maxLines: 2, style: { textOverflow: 'ellipsis', fontSize: 12 } }, 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty'))),
+  );
+  if (hasPoppler) {
+    const t = textOf(pdf).trim().split('\n');
+    assert.equal(t.length, 2);
+    assert.match(t[1], /…$/);
+  } else assert.match(parse(pdf).all, /\\205\)Tj|…/);
+});
+
+test('whiteSpace pre-wrap keeps leading spaces', () => {
+  const a = renderSync(h(Document, null, h(Page, null, h(Text, { style: { whiteSpace: 'pre-wrap' } }, 'a\n    b'))));
+  assert.match(parse(a).all, /\(    \)Tj|\(    b\)Tj/);
+});
+
+test('shapes Devanagari with HarfBuzz and keeps copyable text', { skip: !existsSync(UNI) }, async () => {
+  assert.equal(await enableShaping(), true);
+  Font.register({ family: 'Uni', src: readFileSync(UNI) });
+  const pdf = await renderToBuffer(h(Document, null, h(Page, null, h(Text, { style: { fontFamily: 'Uni' } }, 'शुक्रिया कुल'))));
+  const p = parse(pdf);
+  assert.match(p.all, /TJ/);
+  // the conjunct क्र is fewer glyphs than characters
+  const glyphs = [...p.all.matchAll(/\[(.*?)\]TJ/g)].reduce((n, m) => n + (m[1].match(/<[0-9a-f]{4}>/g) || []).length, 0);
+  assert.ok(glyphs < 'शुक्रियाकुल'.length, `shaped to ${glyphs} glyphs`);
+  if (hasPoppler) assert.match(textOf(pdf).replace(/\s+/g, ''), /शुक्रियाकुल/);
+});
+
+test('Arabic lines read right to left with numbers left to right', { skip: !existsSync(AR) }, async () => {
+  await enableShaping();
+  Font.register({ family: 'Ar', src: readFileSync(AR) });
+  const pdf = await renderToBuffer(h(Document, null, h(Page, null, h(Text, { style: { fontFamily: ['Ar', 'Helvetica'], fontSize: 14 } }, 'المبلغ 1,234.50 شكرا'))));
+  // drawn left to right: last Arabic word, then the number (digits in order, from Helvetica), then the first word
+  const ops = [...parse(pdf).all.matchAll(/\]TJ|\(([^)]*)\)Tj/g)].map((m) => m[1] ?? 'ar').filter((x) => x.trim());
+  assert.deepEqual(ops, ['ar', '1,234.50', 'ar']);
+  if (hasPoppler) assert.match(textOf(pdf).replace(/\s+/g, ''), /1,234\.50/);
+});

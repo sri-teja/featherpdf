@@ -2,10 +2,13 @@
 import type { Readable } from 'node:stream';
 import type { RenderOptions } from './common.js';
 export * from './common.js';
+import { Document, Page, View, Text, Image, Link, StyleSheet, Font } from './common.js';
 
 type Doc = unknown;
 
-export declare const render: (doc: Doc, opts?: RenderOptions) => Promise<Uint8Array>;
+/** Render to bytes, or to a file when given a path (react-pdf's `ReactPDF.render(doc, filePath)`). */
+export declare function render(doc: Doc, opts?: RenderOptions): Promise<Uint8Array>;
+export declare function render(doc: Doc, path: string, cb?: (() => void) | RenderOptions): Promise<Buffer>;
 /** Render to a Buffer. */
 export declare const renderToBuffer: (doc: Doc, opts?: RenderOptions) => Promise<Buffer>;
 /** Fully synchronous; throws if a font or image must be fetched over the network. */
@@ -25,3 +28,10 @@ export declare const pdf: (doc?: Doc) => {
   toBuffer(): Promise<Buffer>;
   toString(): Promise<string>;
 };
+
+declare const ReactPDF: {
+  render: typeof render; renderToBuffer: typeof renderToBuffer; renderToStream: typeof renderToStream; renderToFile: typeof renderToFile;
+  renderSync: typeof renderSync; pdf: typeof pdf; sendPdf: typeof sendPdf;
+  Document: typeof Document; Page: typeof Page; View: typeof View; Text: typeof Text; Image: typeof Image; Link: typeof Link; StyleSheet: typeof StyleSheet; Font: typeof Font;
+};
+export default ReactPDF;

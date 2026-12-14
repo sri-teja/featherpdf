@@ -12,8 +12,12 @@ export interface Face {
   lh: number;
   /** advance width in 1/1000 em */
   width(cp: number): number;
-  /** content-stream string operand; records the glyphs it uses */
-  enc(s: string): string;
+  /** whether the font has a glyph for this character (for fallback lists) */
+  has(cp: number): boolean;
+  /** advance width of a string in 1/1000 em, shaped when the script needs it */
+  measure?(s: string): number | undefined;
+  /** content-stream operators that draw `s` at the current point; records the glyphs used */
+  show(s: string, size: number): string;
   /** writes the font objects, returns the font dictionary id */
   emit(w: Writer, tag: string): number;
   /** a per-document copy (custom fonts track their own glyph subset) */
@@ -60,13 +64,17 @@ class Std implements Face {
     return this.w[winAnsi(cp)];
   }
 
-  enc(s: string): string {
+  has(cp: number): boolean {
+    return cp === 63 || winAnsi(cp) !== 63;
+  }
+
+  show(s: string): string {
     let r = '(';
     for (let i = 0; i < s.length; i++) {
       const c = winAnsi(s.charCodeAt(i));
       r += c === 40 || c === 41 || c === 92 ? '\\' + String.fromCharCode(c) : String.fromCharCode(c);
     }
-    return r + ')';
+    return r + ')Tj';
   }
 
   emit(w: Writer): number {

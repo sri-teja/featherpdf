@@ -107,7 +107,7 @@ export const flat = (s: unknown, o: Style = {}): Style => {
 
 export const TEXT_PROPS = [
   'color', 'fontFamily', 'fontSize', 'fontStyle', 'fontWeight', 'letterSpacing', 'lineHeight',
-  'textAlign', 'textDecoration', 'textDecorationColor', 'textTransform',
+  'textAlign', 'textDecoration', 'textDecorationColor', 'textTransform', 'whiteSpace',
 ];
 
 /** Inherited text style for children: the parent's, overridden by this node's. */

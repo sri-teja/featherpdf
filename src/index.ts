@@ -7,6 +7,11 @@ import type { Shrink } from './image.ts';
 import { fail, type P } from './util.ts';
 
 export * from './common.ts';
+import { setShaperLoader } from './shape.ts';
+
+// harfbuzzjs is optional: found when installed, loaded only for text that needs it
+const HB = 'harfbuzzjs';
+setShaperLoader(() => import(/* @vite-ignore */ /* webpackIgnore: true */ HB));
 export type { RenderOptions } from './core.ts';
 
 const pipe = (d: Uint8Array, s: CompressionStream | DecompressionStream): Promise<Uint8Array> =>

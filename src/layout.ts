@@ -2,7 +2,7 @@
 // align, gap, min/max, absolute and relative position. Defaults follow
 // react-pdf (column, stretch, flexShrink 1) so existing templates look the same.
 
-import type { Box, Line, Run, Tok } from './build.ts';
+import type { Box, FontRef, Line, Run, Tok } from './build.ts';
 import { len, type Style } from './style.ts';
 
 const SIDES = ['Top', 'Right', 'Bottom', 'Left'];
@@ -22,8 +22,10 @@ const clamp = (v: number, s: Style, a: string, ref: number) => {
 
 // text ---------------------------------------------------------------------
 
-const textW = (r: Run, s: string): number => {
+export const textW = (r: Run, s: string): number => {
   const f = r.f.face!;
+  const m = f.measure?.(s);
+  if (m !== undefined) return (m * r.size) / 1000 + r.ls * s.length;
   let w = 0;
   let n = 0;
   for (let i = 0; i < s.length; i++, n++) {
@@ -34,14 +36,37 @@ const textW = (r: Run, s: string): number => {
   return (w * r.size) / 1000 + r.ls * n;
 };
 
+/** Split a run with a fallback chain into runs of one font each. Spaces and
+ * punctuation every font has stay with the font around them. */
+const byFont = (r: Run): Run[] => {
+  if (!r.fb) return [r];
+  const out: Run[] = [];
+  let cur: FontRef | null = null;
+  let t = '';
+  for (const ch of r.t) {
+    const cp = ch.codePointAt(0)!;
+    // spaces and punctuation stay with the font around them when it has them
+    let f: FontRef | null = cur && (cp <= 32 || cp === 0xa0 || (!/[\p{L}\p{N}]/u.test(ch) && cur.face!.has(cp))) ? cur : null;
+    if (!f) for (const x of r.fb) if (x.face!.has(cp)) { f = x; break; }
+    f ||= r.fb[0];
+    if (f !== cur && t) out.push({ ...r, t, f: cur!, fb: undefined }), (t = '');
+    cur = f;
+    t += ch;
+  }
+  if (t) out.push({ ...r, t, f: cur!, fb: undefined });
+  return out;
+};
+
 const tokens = (b: Box): Tok[] => {
   if (b.tok) return b.tok;
   const out: Tok[] = [];
-  for (const r of b.runs!) {
+  for (const r of b.runs!.flatMap(byFont)) {
     for (const m of r.t.matchAll(/\r?\n|[ \t]+|[^ \t\r\n]+?(?:-|(?=[ \t\r\n])|$)/g)) {
       const t = m[0];
       const k = t[0] === '\n' || t[0] === '\r' ? 2 : t[0] === ' ' || t[0] === '\t' ? 1 : 0;
-      out.push({ r, t: k === 1 ? t.replace(/\t/g, ' ') : t, w: k === 2 ? 0 : textW(r, t), k });
+      const prev = out[out.length - 1];
+      const g = k === 0 && m.index === 0 && prev?.k === 0 && !prev.t.endsWith('-');
+      out.push({ r, t: k === 1 ? t.replace(/\t/g, ' ') : t, w: k === 2 ? 0 : textW(r, t), k, g });
     }
   }
   return (b.tok = out);
@@ -71,6 +96,9 @@ const wrap = (b: Box, max: number): Line[] => {
   const lines: Line[] = [];
   const first = b.runs![0];
   if (!first) return lines;
+  const ws = b.inh.whiteSpace || b.s.whiteSpace;
+  const pre = ws === 'pre' || ws === 'pre-wrap';
+  if (ws === 'nowrap' || ws === 'pre') max = Infinity;
   let cur: Tok[] = [];
   let cw = 0;
   let sp: Tok[] = [];
@@ -82,18 +110,30 @@ const wrap = (b: Box, max: number): Line[] => {
     sp = [];
     sw = 0;
   };
-  const word = (tk: Tok) => {
-    if (cur.length && cw + sw + tk.w > max + 1e-6) push(false);
+  const word = (tk: Tok | Tok[]) => {
+    const u = Array.isArray(tk) ? tk : [tk];
+    let w = 0;
+    for (const x of u) w += x.w;
+    if (cur.length && cw + sw + w > max + 1e-6) push(false);
     else if (cur.length) cur.push(...sp), (cw += sw);
     sp = [];
     sw = 0;
-    cur.push(tk);
-    cw += tk.w;
+    cur.push(...u);
+    cw += w;
   };
-  for (const tk of toks) {
+  for (let i = 0; i < toks.length; i++) {
+    const tk = toks[i];
+    if (tk.k === 0 && toks[i + 1]?.g) {
+      // a word made of several runs (another font or style mid-word) breaks as one
+      const u = [tk];
+      while (toks[i + 1]?.g) u.push(toks[++i]);
+      word(u);
+      continue;
+    }
     if (tk.k === 2) push(true);
     else if (tk.k === 1) {
       if (cur.length) sp.push(tk), (sw += tk.w);
+      else if (pre) cur.push(tk), (cw += tk.w);
     } else if (tk.w > max && max > 0) {
       // break an over-long word into pieces that fit
       let piece = '';
@@ -109,7 +149,28 @@ const wrap = (b: Box, max: number): Line[] => {
   }
   if (cur.length || !lines.length || toks[toks.length - 1]?.k === 2) push(true);
   const ml = b.p.maxLines;
-  return ml && lines.length > ml ? lines.slice(0, ml) : lines;
+  if (!ml || lines.length <= ml) return lines;
+  const out = lines.slice(0, ml);
+  if ((b.s.textOverflow || b.inh.textOverflow) === 'ellipsis') {
+    // drop words (then characters) from the last line until "…" fits
+    const last = out[ml - 1];
+    const t = [...last.t];
+    const r = (t[t.length - 1] || last.t[0])?.r || first;
+    const ew = textW(r, '…');
+    let w = last.w;
+    while (t.length && w + ew > max + 1e-6) {
+      const x = t[t.length - 1];
+      if (x.k === 0 && x.t.length > 1 && t.length === 1) {
+        const s = x.t.slice(0, -1);
+        t[0] = { ...x, t: s, w: textW(x.r, s) };
+        w = t[0].w;
+      } else (t.pop(), (w -= x.w));
+    }
+    while (t.length && t[t.length - 1].k === 1) w -= t.pop()!.w;
+    t.push({ r, t: '…', w: ew, k: 0 });
+    out[ml - 1] = mkLine(t, w + ew, true, first);
+  }
+  return out;
 };
 
 // intrinsic widths -----------------------------------------------------------
@@ -265,7 +326,29 @@ const flow = (b: Box, iw: number, ih: number | undefined, ox: number, oy: number
     return y;
   }
 
-  // row
+  if (s.flexWrap === 'wrap' && n > 1) {
+    // break into lines at each child's base size, then lay out each line as its own row
+    const rg = len(s.rowGap, iw) || 0;
+    const lines: number[][] = [[]];
+    let used = 0;
+    kids.forEach((c, i) => {
+      const w = (len(c.s.flexBasis, iw) ?? explicitW(c, iw) ?? maxContent(c)) + M[i][1] + M[i][3];
+      const cur = lines[lines.length - 1];
+      if (cur.length && used + gap + w > iw + 1e-6) lines.push([i]), (used = w);
+      else cur.push(i), (used += (cur.length > 1 ? gap : 0) + w);
+    });
+    let y = 0;
+    lines.forEach((ix, k) => {
+      y += (k ? rg : 0) + rowLine(b, ix.map((i) => kids[i]), ix.map((i) => M[i]), iw, lines.length === 1 ? ih : undefined, ox, oy + y, gap, al);
+    });
+    return ih !== undefined ? Math.max(y, ih) : y;
+  }
+  return rowLine(b, kids, M, iw, ih, ox, oy, gap, al);
+};
+
+const rowLine = (b: Box, kids: Box[], M: number[][], iw: number, ih: number | undefined, ox: number, oy: number, gap: number, al: (c: Box) => string): number => {
+  const jc = b.s.justifyContent || 'flex-start';
+  const n = kids.length;
   const size = kids.map((c) => len(c.s.flexBasis, iw) ?? explicitW(c, iw) ?? maxContent(c));
   let used = gap * Math.max(0, n - 1);
   kids.forEach((c, i) => (used += size[i] + M[i][1] + M[i][3]));

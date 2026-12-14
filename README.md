@@ -4,7 +4,7 @@ The lightest PDF generator for JavaScript. Write documents in JSX with the
 components you know from react-pdf, and get small files back, fast, in the
 browser and on Node.
 
-- **18 KB gzipped** in the browser (15 KB if you only use the built-in fonts).
+- **20 KB gzipped** in the browser (17 KB if you only use the built-in fonts).
   react-pdf is 464 KB.
 - **3-20x faster** than react-pdf, pdfmake and jsPDF on the same document,
   and about 1-13 ms when you render the same layout again.
@@ -87,7 +87,10 @@ No React on your server? Use featherpdf's own JSX runtime by setting
 
 Change the import. `Document`, `Page`, `View`, `Text`, `Image`, `Link`,
 `StyleSheet`, `Font.register`, `pdf()`, `renderToBuffer`, `renderToStream`
-and `renderToFile` keep their react-pdf names and behaviour.
+and `renderToFile` keep their react-pdf names and behaviour, and so does the
+default export: `ReactPDF.render(<Doc />, filePath)` writes a file on Node.
+`PDFViewer`, `PDFDownloadLink`, `BlobProvider` and `usePDF` come from
+`featherpdf/react` (0.6 KB).
 
 Components are called as plain functions, without the React reconciler (that
 alone is 255 KB of react-pdf). Context works. If your PDF components use hooks,
@@ -98,6 +101,70 @@ import React from 'react';
 import { enableHooks } from 'featherpdf';
 enableHooks(React); // useMemo, useContext, useId… work; setState and effects do nothing in a PDF
 ```
+
+## Fonts
+
+The built-in fonts (Helvetica, Times, Courier) cost nothing: every viewer has
+them. Custom `.ttf` fonts are cut down to the glyphs each document uses, so a
+400 KB font file adds a few KB to the PDF.
+
+**Fallback lists.** Give `fontFamily` a list, and each character uses the
+first font that has it. A name in another script, or a currency sign the main
+font lacks, no longer prints as empty boxes, and only the glyphs used are
+embedded.
+
+```js
+style={{ fontFamily: ['Inter', 'Noto Sans Devanagari', 'Noto Sans Arabic'] }}
+style={{ fontFamily: 'Helvetica, Rupee' }} // CSS-style strings work too
+```
+
+**₹ with the built-in fonts.** They have no ₹, so featherpdf ships a
+one-glyph font drawn to match Helvetica digits, regular and bold, about 0.9 KB
+each:
+
+```js
+import { rupee } from 'featherpdf/rupee';
+Font.register(rupee);
+style={{ fontFamily: ['Helvetica', 'Rupee'] }} // "Total ₹1,234.50" embeds ~1 KB of font
+```
+
+**Scripts that join or reorder letters** (Devanagari, Bengali, Gujarati,
+Tamil, Telugu, Kannada, Malayalam, Odia, Arabic, Hebrew, Thai and others) are
+shaped with HarfBuzz, the engine in Chrome and Android. Install it alongside:
+
+```bash
+npm install harfbuzzjs
+```
+
+It is loaded only when a document contains such text, so other documents
+never pay for its ~175 KB. Node finds it on its own. In a bundled web app,
+point to it once so your bundler can split it into its own chunk:
+
+```js
+import { enableShaping } from 'featherpdf';
+enableShaping(() => import('harfbuzzjs'));
+```
+
+Shaped words are cached, and right-to-left lines are ordered with numbers and
+Latin words kept left-to-right. Text stays selectable and searchable. Call
+`await enableShaping()` before `renderSync` if a document needs shaping.
+
+**Trim font files once.** Many font files carry scripts you never print. Cut
+them down ahead of time with [fontTools](https://github.com/fonttools/fonttools)
+and load the smaller file; it parses faster and downloads faster:
+
+```bash
+pyftsubset Inter.ttf --unicodes="U+0020-007E,U+00A0-00FF,U+2013-2026,U+20AC,U+20B9" \
+  --layout-features='*' --no-hinting --output-file=Inter-latin.ttf
+```
+
+Add the ranges you need (for example `U+0900-097F,U+200C-200D,U+25CC` for
+Devanagari) and keep `--layout-features='*'` so shaping still works. A 452 KB
+multi-script Latin font becomes 74 KB this way.
+
+In browsers, fetch fonts when a document needs them rather than bundling
+them, and serve `.ttf` files with brotli compression: they download about as
+small as `.woff2`, and featherpdf needs no decoder.
 
 ## What makes the files small
 
@@ -128,7 +195,7 @@ can compare them.
 | @react-pdf/renderer 4.9 | 1268 KB | 464 KB |
 | pdfmake 0.3 (without its usual 800 KB font file) | 869 KB | 321 KB |
 | jsPDF 4.2 + jspdf-autotable 5.0 | 834 KB | 256 KB |
-| **featherpdf** | **42 KB** | **18 KB** |
+| **featherpdf** | **46 KB** | **20 KB** |
 
 **Render time** (median)
 
@@ -181,24 +248,24 @@ of the document still renders.
 
 ## What's supported
 
-- **Layout:** flexbox (`flexDirection`, `flexGrow`, `flexShrink`, `flexBasis`,
+- **Layout:** flexbox (`flexDirection`, `flexWrap`, `flexGrow`, `flexShrink`, `flexBasis`,
   `justifyContent`, `alignItems`, `alignSelf`, `gap`, min/max sizes),
   absolute and relative positioning, percentages, `pt` / `in` / `mm` / `cm`.
 - **Box styles:** margin, padding, borders (per side, solid, dashed or
   dotted, rounded), background, opacity, `overflow: hidden`.
 - **Text:** font family, size, weight and style; colour; alignment including
   justify; line height; letter spacing; underline and line-through; text
-  transform; nested styled text; inline links; `maxLines`.
+  transform; nested styled text; inline links; `maxLines` with
+  `textOverflow: 'ellipsis'`; `whiteSpace`; font fallback lists; shaping for
+  complex scripts and right-to-left text.
 - **Pages:** sizes A3-A6, Letter, Legal, Tabloid, Executive or custom;
   landscape; automatic page breaks; `break`; `wrap={false}`; `fixed`
   headers and footers; `render` props with page numbers; orphans and widows.
 - **Document:** title, author, subject, keywords, creator, language.
 
-Not yet: `Svg`, `Canvas` and `Note`; `flexWrap`; hyphenation; emoji images;
-text shaping for scripts that need it (Arabic, Devanagari, Tamil and others;
-Latin, Greek, Cyrillic, CJK and other simple scripts work with a font that
-contains them); internal links; `.otf`/`.woff` fonts (use `.ttf`); interlaced
-PNGs. Open an issue if you need one of these.
+Not yet: `Svg`, `Canvas` and `Note`; hyphenation; emoji images; internal
+links; `.otf`/`.woff` fonts (use `.ttf`); interlaced PNGs; full Unicode bidi
+(right-to-left lines use a simpler word-level ordering). Open an issue if you need one of these.
 
 ## Development
 

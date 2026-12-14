@@ -16,6 +16,18 @@ export const StyleSheet = { create: <T>(s: T): T => s };
 
 export { Font } from './font.ts';
 export { clearImageCache } from './image.ts';
+import { loadShaper, setShaperLoader } from './shape.ts';
+
+/**
+ * Turn on shaping for Indic, Arabic, Hebrew, Thai and other joined scripts,
+ * e.g. `enableShaping(() => import('harfbuzzjs'))` in a bundled web app.
+ * Node and native ES modules find harfbuzzjs on their own when it is installed.
+ * HarfBuzz is only loaded when a document has such text; this also preloads it.
+ */
+export const enableShaping = (load?: () => Promise<unknown>): Promise<boolean> => {
+  if (load) setShaperLoader(load);
+  return Promise.resolve(loadShaper());
+};
 
 const RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i;
 

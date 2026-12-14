@@ -4,6 +4,7 @@
 
 import type { Box, Ctx, Line, PageInfo, Tok } from './build.ts';
 import type { Face } from './face.ts';
+import { RTL } from './shape.ts';
 import { emitImg, fit, type Img } from './image.ts';
 import type { Env } from './core.ts';
 import { borders, layout, sides } from './layout.ts';
@@ -23,7 +24,8 @@ const pageSize = (p: Record<string, any>): [number, number] => {
     : Array.isArray(z) ? [z[0], z[1]]
     : typeof z === 'number' ? [z, z]
     : [z.width, z.height];
-  if ((p.orientation === 'landscape') !== s[0] > s[1]) s = [s[1], s[0]];
+  // like react-pdf: sizes are taken as given; landscape swaps them
+  if (p.orientation === 'landscape') s = [s[1], s[0]];
   return s;
 };
 
@@ -273,6 +275,40 @@ const image = (cv: Canvas, b: Box, img: Img, x: number, y: number, w: number, h:
   cv.s += `${num(dw)} 0 0 ${num(dh)} ${num(dx)} ${num(cv.H - dy - dh)} cm /${n} Do\nQ\n`;
 };
 
+// Right-to-left: a simple bidi pass per line. Words keep their own glyph
+// order (HarfBuzz returns RTL words in visual order); runs of RTL words are
+// reversed; numbers and Latin inside Arabic text stay left-to-right.
+const STRONG_L = /[A-Za-z\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff\u0900-\u0dff]/;
+const paraRTL = (b: Box): boolean => {
+  for (const r of b.runs!) for (const ch of r.t) {
+    if (RTL.test(ch)) return true;
+    if (STRONG_L.test(ch)) return false;
+  }
+  return false;
+};
+const visual = (toks: Tok[], rtl: boolean): Tok[] => {
+  const d = toks.map((t) => (RTL.test(t.t) ? 1 : t.k === 0 && /[\p{L}\p{N}]/u.test(t.t) ? 0 : -1));
+  // neutrals take the direction around them when both sides agree, else the paragraph's
+  for (let i = 0; i < d.length; i++) {
+    if (d[i] !== -1) continue;
+    let a = i - 1;
+    while (a >= 0 && d[a] === -1) a--;
+    let z = i + 1;
+    while (z < d.length && d[z] === -1) z++;
+    const l = a >= 0 ? d[a] : rtl ? 1 : 0;
+    const n = z < d.length ? d[z] : rtl ? 1 : 0;
+    d[i] = l === n ? l : rtl ? 1 : 0;
+  }
+  const groups: Tok[][] = [];
+  for (let i = 0; i < toks.length; i++) {
+    if (i && d[i] === d[i - 1]) groups[groups.length - 1].push(toks[i]);
+    else groups.push([toks[i]]);
+    if (d[i] === 1 && (i + 1 === toks.length || d[i + 1] !== 1)) groups[groups.length - 1].reverse();
+  }
+  if (rtl) groups.reverse();
+  return groups.flat();
+};
+
 const text = (cv: Canvas, b: Box, x0: number, y0: number, iw: number) => {
   const align = b.inh.textAlign || 'left';
   let y = y0;
@@ -283,8 +319,10 @@ const text = (cv: Canvas, b: Box, x0: number, y0: number, iw: number) => {
   let ls = 0;
   let fill = cv.fill;
   const deco: string[] = [];
+  const rtlPara = paraRTL(b);
   for (const line of b.lines!) {
-    const toks = line.t;
+    const bidi = line.t.some((t) => RTL.test(t.t));
+    const toks = bidi ? visual(line.t, rtlPara) : line.t;
     let spaces = 0;
     if (align === 'justify' && !line.end) for (const t of toks) if (t.k === 1) spaces++;
     const extra = spaces ? (iw - line.w) / spaces : 0;
@@ -297,7 +335,7 @@ const text = (cv: Canvas, b: Box, x0: number, y0: number, iw: number) => {
       let t = '';
       let w = 0;
       let j = i;
-      for (; j < toks.length && toks[j].r === r; j++) {
+      for (; j < toks.length && toks[j].r === r && !(bidi && j > i && (toks[j].k === 0 || toks[j - 1].k === 0)); j++) {
         if (extra && toks[j].k === 1) {
           if (j > i) break;
           w += toks[j].w + extra;
@@ -317,7 +355,7 @@ const text = (cv: Canvas, b: Box, x0: number, y0: number, iw: number) => {
           const v = c[0] === c[1] && c[1] === c[2] ? num(c[0]) + ' g' : `${num(c[0])} ${num(c[1])} ${num(c[2])} rg`;
           if (v !== fill) (out += v + '\n'), (fill = v);
         }
-        out += `${num(x - lx)} ${num(base - ly)} Td ${f.enc(t)}Tj\n`;
+        out += `${num(x - lx)} ${num(base - ly)} Td ${f.show(t, r.size)}\n`;
         lx = x;
         ly = base;
         if ((r.u || r.st) && r.dc) {

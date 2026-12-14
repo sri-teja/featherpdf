@@ -6,6 +6,7 @@ import { Ctx, walk, type Box, type FontRef } from './build.ts';
 import { stdFace, type Face } from './face.ts';
 import { cached, decode, imageKey, type Codec, type Shrink } from './image.ts';
 import { pick, type FontEntry } from './registry.ts';
+import { loadShaper } from './shape.ts';
 import { write, type Meta } from './render.ts';
 import { all, fail, then, type P } from './util.ts';
 
@@ -37,6 +38,8 @@ export const loadFont = (e: FontEntry, env: Env): P<Face> => {
   if (r instanceof Promise) e.loading = r.finally(() => (e.loading = undefined));
   return r;
 };
+
+let warned = false;
 
 export const title = (filename?: string) => filename?.replace(/\.pdf$/i, '');
 
@@ -79,6 +82,12 @@ export const render = (el: unknown, env: Env, opts: RenderOptions = {}): P<Uint8
     else if (e.face) use(f, e, e.face);
     else fail(`font "${f.family}" is only used inside a render prop; use it once elsewhere so it loads`);
   };
+  if (ctx.cx)
+    jobs.push(
+      then(loadShaper(), (ok) => {
+        if (!ok && !warned) (warned = true), console.warn('featherpdf: install harfbuzzjs to draw Indic, Arabic and other joined scripts correctly');
+      }),
+    );
   for (const r of ctx.imgs.values()) {
     const src = r.src;
     let job: P<unknown>;

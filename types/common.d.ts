@@ -11,7 +11,7 @@ export interface Style {
   width?: Len; height?: Len; minWidth?: Len; maxWidth?: Len; minHeight?: Len; maxHeight?: Len;
   margin?: Len | string; marginTop?: Len; marginRight?: Len; marginBottom?: Len; marginLeft?: Len; marginHorizontal?: Len; marginVertical?: Len;
   padding?: Len | string; paddingTop?: Len; paddingRight?: Len; paddingBottom?: Len; paddingLeft?: Len; paddingHorizontal?: Len; paddingVertical?: Len;
-  flex?: number | string; flexDirection?: 'row' | 'column' | 'row-reverse' | 'column-reverse';
+  flex?: number | string; flexDirection?: 'row' | 'column' | 'row-reverse' | 'column-reverse'; flexWrap?: 'nowrap' | 'wrap';
   flexGrow?: number; flexShrink?: number; flexBasis?: Len;
   justifyContent?: 'flex-start' | 'center' | 'flex-end' | 'space-between' | 'space-around' | 'space-evenly';
   alignItems?: Align; alignSelf?: Align | 'auto';
@@ -23,9 +23,9 @@ export interface Style {
   borderTopStyle?: string; borderRightStyle?: string; borderBottomStyle?: string; borderLeftStyle?: string;
   borderRadius?: Len; borderTopLeftRadius?: Len; borderTopRightRadius?: Len; borderBottomRightRadius?: Len; borderBottomLeftRadius?: Len;
   backgroundColor?: string; opacity?: number; overflow?: 'visible' | 'hidden';
-  color?: string; fontFamily?: string; fontSize?: Len; fontWeight?: number | 'thin' | 'light' | 'normal' | 'medium' | 'semibold' | 'bold' | 'heavy';
+  color?: string; fontFamily?: string | string[]; fontSize?: Len; fontWeight?: number | 'thin' | 'light' | 'normal' | 'medium' | 'semibold' | 'bold' | 'heavy';
   fontStyle?: 'normal' | 'italic' | 'oblique'; lineHeight?: number | string; letterSpacing?: Len;
-  textAlign?: 'left' | 'right' | 'center' | 'justify'; textDecoration?: 'none' | 'underline' | 'line-through' | 'underline line-through';
+  textAlign?: 'left' | 'right' | 'center' | 'justify'; textOverflow?: 'ellipsis' | string; whiteSpace?: 'normal' | 'pre' | 'pre-wrap' | 'nowrap'; textDecoration?: 'none' | 'underline' | 'line-through' | 'underline line-through';
   textDecorationColor?: string; textTransform?: 'none' | 'uppercase' | 'lowercase' | 'capitalize';
   objectFit?: 'fill' | 'contain' | 'cover' | 'none' | 'scale-down';
 }
@@ -90,3 +90,10 @@ export declare const contentDisposition: (filename?: string | null, inline?: boo
 export declare const enableHooks: (React: unknown) => void;
 /** Drop prepared images kept between renders. */
 export declare const clearImageCache: () => void;
+
+/**
+ * Turn on shaping for Indic, Arabic, Hebrew, Thai and other joined scripts,
+ * e.g. `enableShaping(() => import('harfbuzzjs'))` in a bundled web app.
+ * Node finds harfbuzzjs on its own when installed. Also preloads it.
+ */
+export declare function enableShaping(load?: () => Promise<unknown>): Promise<boolean>;
