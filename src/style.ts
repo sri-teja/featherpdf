@@ -105,6 +105,36 @@ export const flat = (s: unknown, o: Style = {}): Style => {
   return o;
 };
 
+// Flattened styles, cached by the style objects they came from (a trie for
+// arrays), so the 500 rows of a table share one object and everything
+// computed from it. Inline style objects are new on each render and just miss.
+type Node = { n?: WeakMap<object, Node>; v?: Style };
+const root: Node = {};
+const EMPTY: Style = {};
+export const flatC = (s: unknown): Style => {
+  if (!s) return EMPTY;
+  const list = Array.isArray(s) ? s : [s];
+  let node = root;
+  for (const x of list) {
+    if (!x) continue;
+    if (typeof x !== 'object' || Array.isArray(x)) return flat(s);
+    let next = (node.n ||= new WeakMap()).get(x);
+    if (!next) node.n.set(x, (next = {}));
+    node = next;
+  }
+  return node === root ? EMPTY : (node.v ||= flat(s));
+};
+
+const IH = new WeakMap<Style, WeakMap<Style, Style>>();
+/** inherit(), cached by (parent, style) pair: both are shared objects in repeated rows. */
+export const inheritC = (parent: Style, s: Style): Style => {
+  let m = IH.get(parent);
+  if (!m) IH.set(parent, (m = new WeakMap()));
+  let r = m.get(s);
+  if (!r) m.set(s, (r = inherit(parent, s)));
+  return r;
+};
+
 export const TEXT_PROPS = [
   'color', 'fontFamily', 'fontSize', 'fontStyle', 'fontWeight', 'letterSpacing', 'lineHeight',
   'textAlign', 'textDecoration', 'textDecorationColor', 'textTransform', 'whiteSpace',

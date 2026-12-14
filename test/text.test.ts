@@ -73,7 +73,16 @@ test('shapes Devanagari with HarfBuzz and keeps copyable text', { skip: !existsS
   const p = parse(pdf);
   assert.match(p.all, /TJ/);
   // the conjunct क्र is fewer glyphs than characters
-  const glyphs = [...p.all.matchAll(/\[(.*?)\]TJ/g)].reduce((n, m) => n + (m[1].match(/<[0-9a-f]{4}>/g) || []).length, 0);
+  // two bytes per glyph inside the TJ arrays' strings
+  let glyphs = 0;
+  for (let i = p.all.indexOf('Td ['); i >= 0; i = p.all.indexOf('Td [', i + 1)) {
+    for (let j = i + 4; p.all[j] !== ']'; j++) {
+      if (p.all[j] !== '(') continue;
+      let n = 0;
+      for (j++; p.all[j] !== ')'; j++, n++) if (p.all[j] === '\\') j++;
+      glyphs += n / 2;
+    }
+  }
   assert.ok(glyphs < 'शुक्रियाकुल'.length, `shaped to ${glyphs} glyphs`);
   if (hasPoppler) assert.match(textOf(pdf).replace(/\s+/g, ''), /शुक्रियाकुल/);
 });

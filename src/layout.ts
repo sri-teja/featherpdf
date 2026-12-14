@@ -3,18 +3,40 @@
 // react-pdf (column, stretch, flexShrink 1) so existing templates look the same.
 
 import type { Box, FontRef, Line, Run, Tok } from './build.ts';
-import { len, type Style } from './style.ts';
+import { COMPLEX } from './shape.ts';
+import { len, type Len, type Style } from './style.ts';
 
 const SIDES = ['Top', 'Right', 'Bottom', 'Left'];
 
-export const sides = (s: Style, pre: string, ref: number): number[] =>
-  SIDES.map((k) => len(s[pre + k], ref) || 0);
+// Box values read on every layout pass, gathered once per style object.
+// Lists without percentages are kept as numbers and returned as they are.
+interface Sz { p: Len[]; m: Len[]; pn?: number[]; mn?: number[]; b: number[]; mm: Len[] }
+const SZ = new WeakMap<Style, Sz>();
+const fixed = (a: Len[]) => (a.every((v) => typeof v !== 'object') ? a.map((v) => (v as number) || 0) : undefined);
+const sz = (s: Style): Sz => {
+  let c = SZ.get(s);
+  if (!c) {
+    const p = SIDES.map((k) => s['padding' + k] as Len);
+    const m = SIDES.map((k) => s['margin' + k] as Len);
+    const mm = ['maxWidth', 'minWidth', 'maxHeight', 'minHeight'].map((k) => s[k] as Len);
+    SZ.set(s, (c = { p, m, pn: fixed(p), mn: fixed(m), b: SIDES.map((k) => (s['border' + k + 'Width'] as number) || 0), mm }));
+  }
+  return c;
+};
 
-export const borders = (s: Style): number[] => SIDES.map((k) => (s['border' + k + 'Width'] as number) || 0);
+export const sides = (s: Style, pre: 'padding' | 'margin', ref: number): number[] => {
+  const c = sz(s);
+  return (pre === 'padding' ? c.pn : c.mn) || (pre === 'padding' ? c.p : c.m).map((v) => len(v, ref) || 0);
+};
 
-const clamp = (v: number, s: Style, a: string, ref: number) => {
-  const mx = len(s['max' + a], ref);
-  const mn = len(s['min' + a], ref);
+export const borders = (s: Style): number[] => sz(s).b;
+
+const clamp = (v: number, s: Style, a: 'Width' | 'Height', ref: number) => {
+  const mm = sz(s).mm;
+  const i = a === 'Width' ? 0 : 2;
+  if (mm[i] === undefined && mm[i + 1] === undefined) return v;
+  const mx = len(mm[i], ref);
+  const mn = len(mm[i + 1], ref);
   if (mx !== undefined && v > mx) v = mx;
   if (mn !== undefined && v < mn) v = mn;
   return v;
@@ -24,16 +46,27 @@ const clamp = (v: number, s: Style, a: string, ref: number) => {
 
 export const textW = (r: Run, s: string): number => {
   const f = r.f.face!;
-  const m = f.measure?.(s);
-  if (m !== undefined) return (m * r.size) / 1000 + r.ls * s.length;
-  let w = 0;
-  let n = 0;
-  for (let i = 0; i < s.length; i++, n++) {
-    let cp = s.charCodeAt(i);
-    if (cp >= 0xd800 && cp < 0xdc00) (cp = s.codePointAt(i)!), i++;
-    w += f.width(cp);
+  const ls = r.ls ? r.ls * s.length : 0;
+  const wc = f.wc;
+  let w = wc?.get(s);
+  if (w === undefined) {
+    const m = f.measure?.(s);
+    if (m !== undefined) w = m;
+    else {
+      w = 0;
+      for (let i = 0; i < s.length; i++) {
+        let cp = s.charCodeAt(i);
+        if (cp >= 0xd800 && cp < 0xdc00) (cp = s.codePointAt(i)!), i++;
+        w += f.width(cp);
+      }
+    }
+    // complex-script text measured before HarfBuzz loaded is not cached
+    if (wc && !(m === undefined && f.measure && COMPLEX.test(s))) {
+      if (wc.size > 50000) wc.clear();
+      wc.set(s, w);
+    }
   }
-  return (w * r.size) / 1000 + r.ls * n;
+  return (w * r.size) / 1000 + ls;
 };
 
 /** Split a run with a fallback chain into runs of one font each. Spaces and

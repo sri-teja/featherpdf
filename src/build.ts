@@ -5,7 +5,7 @@
 import type { Face } from './face.ts';
 import type { Img } from './image.ts';
 import { weight } from './registry.ts';
-import { color, flat, inherit, unit, type Style } from './style.ts';
+import { color, flat, flatC, inherit, inheritC, unit, type Style } from './style.ts';
 import { COMPLEX } from './shape.ts';
 import { fail } from './util.ts';
 
@@ -190,14 +190,14 @@ export class Ctx {
   box(type: string, p: Record<string, any>, inh: Style, info: PageInfo = PH): Box | null {
     const k = KIND[type.toLowerCase()];
     if (!k) fail(`<${type}> is not supported`);
-    const s = flat(p.style);
+    const s = flatC(p.style);
     if (s.display === 'none') return null;
     const href = k === 'link' ? p.src ?? p.href : undefined;
     const b: Box = {
       k: k === 'link' ? 'view' : k,
       t: type,
       s,
-      inh: inherit(href ? { ...inh, ...LINK } : inh, s),
+      inh: href ? inherit({ ...inh, ...LINK }, s) : inheritC(inh, s),
       c: [],
       p,
       href,

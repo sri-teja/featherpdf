@@ -31,6 +31,10 @@ class TTF implements Face {
   uni: (number | string)[] = [0];
   /** shaped text cache, shared by every document */
   sc = new Map<string, Glyph[]>();
+  /** encoded string piece per character, per document */
+  ec = new Map<number, string>();
+  /** word widths in 1/1000 em, shared by every document */
+  wc = new Map<string, number>();
 
   constructor(b: Uint8Array) {
     // a Node Buffer's slice() is a view, not a copy: work on a plain Uint8Array
@@ -179,8 +183,9 @@ class TTF implements Face {
     return (w * 1000) / this.upm;
   }
 
+  /** The glyph's two-byte code in a PDF literal string (escaped), recording it in the subset. */
   id(g: number, text: number | string): string {
-    if (!g) return '0000'; // missing glyph: never give it text
+    if (!g) return '\0\0'; // missing glyph: never give it text
     let n = this.map.get(g);
     if (n === undefined) {
       n = this.gids.length;
@@ -188,7 +193,7 @@ class TTF implements Face {
       this.gids.push(g);
       this.uni.push(text);
     } else if (!this.uni[n] && text) this.uni[n] = text;
-    return n.toString(16).padStart(4, '0');
+    return esc(n >> 8) + esc(n & 255);
   }
 
   w1000(g: number): number {
@@ -198,12 +203,16 @@ class TTF implements Face {
   show(s: string, size: number): string {
     const gl = this.glyphs(s);
     if (!gl) {
-      let r = '<';
-      for (const ch of s) {
-        const cp = ch.codePointAt(0)!;
-        r += this.id(this.gid(cp), cp);
+      let r = '(';
+      const ec = this.ec;
+      for (let i = 0; i < s.length; i++) {
+        let cp = s.charCodeAt(i);
+        if (cp >= 0xd800 && cp < 0xdc00) (cp = s.codePointAt(i)!), i++;
+        let e = ec.get(cp);
+        if (e === undefined) ec.set(cp, (e = this.id(this.gid(cp), cp)));
+        r += e;
       }
-      return r + '>Tj';
+      return r + ')Tj';
     }
     // Shaped: glyph ids in visual order, each cluster's text on its first glyph
     // (for copy and search), advances and mark offsets as TJ adjustments, and
@@ -214,26 +223,35 @@ class TTF implements Face {
     const seen = new Set<number>();
     let out = '';
     let tj = '';
+    let str = '';
     let adj = 0;
     let rise = 0;
+    // consecutive glyphs share one string; an adjustment closes it
+    const move = () => {
+      if (!adj) return;
+      if (str) (tj += `(${str})`), (str = '');
+      tj += num(adj);
+      adj = 0;
+    };
     const flush = () => {
+      if (str) (tj += `(${str})`), (str = '');
       if (tj) out += `[${tj}]TJ `;
       tj = '';
     };
     for (const x of gl) {
       const r = Math.round((x.dy * k * size) / 10) / 100;
       if (r !== rise) {
-        if (adj) (tj += num(adj)), (adj = 0);
+        move();
         flush();
         out += `${num(r)} Ts `;
         rise = r;
       }
       const dx = Math.round(x.dx * k);
       adj -= dx;
-      if (adj) (tj += num(adj)), (adj = 0);
+      move();
       const first = !seen.has(x.c);
       seen.add(x.c);
-      tj += '<' + this.id(x.g, first ? s.slice(x.c, end(x.c)) : 0) + '>';
+      str += this.id(x.g, first ? s.slice(x.c, end(x.c)) : 0);
       adj = this.w1000(x.g) - Math.round(x.ax * k) + dx;
     }
     flush();
@@ -247,6 +265,7 @@ class TTF implements Face {
     f.map = new Map([[0, 0]]);
     f.gids = [0];
     f.uni = [0];
+    f.ec = new Map();
     return f;
   }
 
@@ -385,6 +404,9 @@ const sfnt = (tables: [string, Uint8Array][]): Uint8Array => {
 const hex4 = (n: number) => n.toString(16).padStart(4, '0');
 const utf16 = (cp: number) =>
   cp > 0xffff ? hex4(0xd800 + ((cp - 0x10000) >> 10)) + hex4(0xdc00 + ((cp - 0x10000) & 0x3ff)) : hex4(cp);
+
+/** a byte inside a PDF literal string */
+const esc = (b: number): string => (b === 40 || b === 41 || b === 92 ? '\\' + String.fromCharCode(b) : b === 13 ? '\\r' : String.fromCharCode(b));
 
 const toUnicode = (uni: (number | string)[]): Uint8Array => {
   const pairs: string[] = [];

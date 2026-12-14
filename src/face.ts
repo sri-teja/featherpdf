@@ -16,6 +16,8 @@ export interface Face {
   has(cp: number): boolean;
   /** advance width of a string in 1/1000 em, shaped when the script needs it */
   measure?(s: string): number | undefined;
+  /** word width cache (1/1000 em), shared across documents */
+  wc?: Map<string, number>;
   /** content-stream operators that draw `s` at the current point; records the glyphs used */
   show(s: string, size: number): string;
   /** writes the font objects, returns the font dictionary id */
@@ -59,6 +61,8 @@ class Std implements Face {
       this.lh = 1.055;
     }
   }
+
+  wc = new Map<string, number>();
 
   width(cp: number): number {
     return this.w[winAnsi(cp)];

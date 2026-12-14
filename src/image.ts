@@ -84,21 +84,28 @@ const paeth = (a: number, b: number, c: number) => {
   return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
 };
 
-/** Undo PNG row filters in place. */
-const unfilter = (raw: Uint8Array, h: number, stride: number, bpp: number): Uint8Array => {
+/** Undo PNG row filters (one tight loop per filter type). */
+export const unfilter = (raw: Uint8Array, h: number, stride: number, bpp: number): Uint8Array => {
   const out = new Uint8Array(h * stride);
   for (let y = 0; y < h; y++) {
     const f = raw[y * (stride + 1)];
     const s = y * (stride + 1) + 1;
     const o = y * stride;
     const up = o - stride;
-    for (let x = 0; x < stride; x++) {
-      const a = x >= bpp ? out[o + x - bpp] : 0;
-      const b = y ? out[up + x] : 0;
-      const c = y && x >= bpp ? out[up + x - bpp] : 0;
-      const v = raw[s + x];
-      out[o + x] = f === 0 ? v : f === 1 ? v + a : f === 2 ? v + b : f === 3 ? v + ((a + b) >> 1) : v + paeth(a, b, c);
-    }
+    const row = raw.subarray(s, s + stride);
+    if (f === 0 || (f === 2 && !y)) out.set(row, o);
+    else if (f === 1) {
+      out.set(row.subarray(0, bpp), o);
+      for (let x = bpp; x < stride; x++) out[o + x] = row[x] + out[o + x - bpp];
+    } else if (f === 2) for (let x = 0; x < stride; x++) out[o + x] = row[x] + out[up + x];
+    else if (f === 3)
+      for (let x = 0; x < stride; x++) out[o + x] = row[x] + (((x >= bpp ? out[o + x - bpp] : 0) + (y ? out[up + x] : 0)) >> 1);
+    else
+      for (let x = 0; x < stride; x++) {
+        const a = x >= bpp ? out[o + x - bpp] : 0;
+        const b = y ? out[up + x] : 0;
+        out[o + x] = row[x] + paeth(a, b, y && x >= bpp ? out[up + x - bpp] : 0);
+      }
   }
   return out;
 };
@@ -201,14 +208,28 @@ const png = (b: Uint8Array, z: Codec): P<Img> => {
     const nc = ch - 1;
     const col = new Uint8Array(n * nc);
     let grey = nc === 3;
-    for (let i = 0, s = 0; i < n; i++) {
-      for (let k = 0; k < nc; k++, s += step) col[i * nc + k] = px[s];
-      const a = px[s];
-      s += step;
-      alpha[i] = a;
-      if (a !== 255) opaque = false;
-      if (grey && (col[i * 3] !== col[i * 3 + 1] || col[i * 3] !== col[i * 3 + 2])) grey = false;
-    }
+    if (nc === 3 && step === 1) {
+      // 8-bit RGBA, the common case
+      let and = 255;
+      for (let i = 0, s = 0, c = 0; i < n; i++, s += 4, c += 3) {
+        const r = px[s], g = px[s + 1], b = px[s + 2], a = px[s + 3];
+        col[c] = r;
+        col[c + 1] = g;
+        col[c + 2] = b;
+        alpha[i] = a;
+        and &= a;
+        if (grey && (r !== g || r !== b)) grey = false;
+      }
+      opaque = and === 255;
+    } else
+      for (let i = 0, s = 0; i < n; i++) {
+        for (let k = 0; k < nc; k++, s += step) col[i * nc + k] = px[s];
+        const a = px[s];
+        s += step;
+        alpha[i] = a;
+        if (a !== 255) opaque = false;
+        if (grey && (col[i * 3] !== col[i * 3 + 1] || col[i * 3] !== col[i * 3 + 2])) grey = false;
+      }
     let cc = nc;
     let cb = col;
     if (grey) {

@@ -4,10 +4,10 @@ The lightest PDF generator for JavaScript. Write documents in JSX with the
 components you know from react-pdf, and get small files back, fast, in the
 browser and on Node.
 
-- **20 KB gzipped** in the browser (17 KB if you only use the built-in fonts).
+- **21 KB gzipped** in the browser (17 KB if you only use the built-in fonts).
   react-pdf is 464 KB.
-- **3-20x faster** than react-pdf, pdfmake and jsPDF on the same document,
-  and about 1-13 ms when you render the same layout again.
+- **4-19x faster** than react-pdf, pdfmake and jsPDF on the same document,
+  and about 1-8 ms when you render the same layout again.
 - **Small files.** Images are sized to how big they print, JPEG metadata is
   removed, fonts are cut down to the letters you use, and the file structure
   itself is compressed.
@@ -91,6 +91,10 @@ and `renderToFile` keep their react-pdf names and behaviour, and so does the
 default export: `ReactPDF.render(<Doc />, filePath)` writes a file on Node.
 `PDFViewer`, `PDFDownloadLink`, `BlobProvider` and `usePDF` come from
 `featherpdf/react` (0.6 KB).
+
+Style objects are read once and the result is reused on every render, so a
+500-row table costs little more than one row. Create a new style object
+instead of changing an existing one between renders.
 
 Components are called as plain functions, without the React reconciler (that
 alone is 255 KB of react-pdf). Context works. If your PDF components use hooks,
@@ -195,15 +199,15 @@ can compare them.
 | @react-pdf/renderer 4.9 | 1268 KB | 464 KB |
 | pdfmake 0.3 (without its usual 800 KB font file) | 869 KB | 321 KB |
 | jsPDF 4.2 + jspdf-autotable 5.0 | 834 KB | 256 KB |
-| **featherpdf** | **46 KB** | **20 KB** |
+| **featherpdf** | **48 KB** | **21 KB** |
 
 **Render time** (median)
 
 | rows | pages | react-pdf | pdfmake | jsPDF + autotable | featherpdf | featherpdf, same layout again |
 |---|---|---|---|---|---|---|
-| 10 | 1 | 19 ms | 33 ms | 44 ms | **6.6 ms** | **1.3 ms** |
-| 40 | 2 | 41 ms | 36 ms | 51 ms | **7.6 ms** | **2.3 ms** |
-| 200 | 7 | 246 ms | 61 ms | 66 ms | **16 ms** | **12 ms** |
+| 10 | 1 | 19 ms | 30 ms | 42 ms | **4.4 ms** | **1.1 ms** |
+| 40 | 2 | 40 ms | 37 ms | 46 ms | **5.3 ms** | **1.6 ms** |
+| 200 | 7 | 251 ms | 64 ms | 63 ms | **13 ms** | **7.8 ms** |
 
 featherpdf's first render of a new photo also spends about 50 ms
 downsampling it. That happens once per image and size, and is cached. Pass
@@ -215,7 +219,7 @@ downsampling it. That happens once per image and size, and is cached. Pass
 |---|---|---|---|---|---|
 | 10 | 402 KB | 402 KB | 447 KB | 370 KB | **89 KB** |
 | 40 | 406 KB | 407 KB | 450 KB | 372 KB | **90 KB** |
-| 200 | 424 KB | 431 KB | 467 KB | 380 KB | **99 KB** |
+| 200 | 424 KB | 431 KB | 467 KB | 380 KB | **98 KB** |
 
 A text-only page with the built-in font: react-pdf 4.8 KB, featherpdf 1.7 KB.
 With a custom font: 19.7 KB and 5.1 KB (`node bench/sizes.ts`).

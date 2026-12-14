@@ -347,17 +347,20 @@ const text = (cv: Canvas, b: Box, x0: number, y0: number, iw: number) => {
       }
       if (t) {
         const f = r.f.face!;
-        const fn = `/${cv.font(f)} ${num(r.size)} Tf\n`;
-        if (fn !== font) (out += fn), (font = fn);
-        if (r.ls !== ls) (out += num(r.ls) + ' Tc\n'), (ls = r.ls);
-        if (r.c) {
-          const c = r.c;
-          const v = c[0] === c[1] && c[1] === c[2] ? num(c[0]) + ' g' : `${num(c[0])} ${num(c[1])} ${num(c[2])} rg`;
-          if (v !== fill) (out += v + '\n'), (fill = v);
+        // spaces alone draw nothing: only their width, underline and link count
+        if (t.trim()) {
+          const fn = `/${cv.font(f)} ${num(r.size)} Tf\n`;
+          if (fn !== font) (out += fn), (font = fn);
+          if (r.ls !== ls) (out += num(r.ls) + ' Tc\n'), (ls = r.ls);
+          if (r.c) {
+            const c = r.c;
+            const v = c[0] === c[1] && c[1] === c[2] ? num(c[0]) + ' g' : `${num(c[0])} ${num(c[1])} ${num(c[2])} rg`;
+            if (v !== fill) (out += v + '\n'), (fill = v);
+          }
+          out += `${num(x - lx)} ${num(base - ly)} Td ${f.show(t, r.size)}\n`;
+          lx = x;
+          ly = base;
         }
-        out += `${num(x - lx)} ${num(base - ly)} Td ${f.show(t, r.size)}\n`;
-        lx = x;
-        ly = base;
         if ((r.u || r.st) && r.dc) {
           const th = Math.max(0.5, r.size * 0.05);
           const dy = r.u ? -r.size * 0.12 : r.size * 0.28;

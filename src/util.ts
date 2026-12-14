@@ -23,7 +23,9 @@ export const num = (x: number): string => {
   return s;
 };
 
+const NB = (globalThis as any).Buffer;
 export const latin1 = (s: string): Uint8Array => {
+  if (NB) return NB.from(s, 'latin1'); // Node: native copy
   const b = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
   return b;

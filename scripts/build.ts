@@ -1,6 +1,7 @@
 // Builds dist/: minified ESM for browsers and Node, CommonJS for require(), and types.
 import { build } from 'esbuild';
-import { copyFileSync, readFileSync, statSync } from 'node:fs';
+import { minify } from 'terser';
+import { copyFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { gzipSync, brotliCompressSync } from 'node:zlib';
 
 const common = { bundle: true, minify: true, target: 'es2020', legalComments: 'none', logLevel: 'error' } as const;
@@ -20,6 +21,13 @@ await Promise.all([
   }),
   build({ ...common, entryPoints: { node: 'src/node.ts' }, outExtension: { '.js': '.cjs' }, outdir: 'dist', format: 'cjs', platform: 'node' }),
 ]);
+
+// a second minifier pass: terser finds ~4% more than esbuild alone
+for (const f of ['index.js', 'node.js', 'node.cjs', 'react.js', 'rupee.js', 'jsx-runtime.js']) {
+  const p = 'dist/' + f;
+  const r = await minify(readFileSync(p, 'utf8'), { module: !f.endsWith('.cjs'), compress: { passes: 3 }, mangle: true, format: { comments: false } });
+  writeFileSync(p, r.code!);
+}
 
 for (const f of ['index', 'node', 'jsx-runtime', 'common', 'react', 'rupee']) copyFileSync(`types/${f}.d.ts`, `dist/${f}.d.ts`);
 
