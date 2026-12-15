@@ -1,7 +1,7 @@
 // Browser, edge and worker entry. Compression uses the platform's own
 // CompressionStream, so no compression library is shipped at all.
 
-import { render as core, type Env, type RenderOptions } from './core.ts';
+import { render as core, sketch, type Env, type RenderOptions } from './core.ts';
 import { safeFilename } from './common.ts';
 import type { Shrink } from './image.ts';
 import { fail, type P } from './util.ts';
@@ -72,6 +72,9 @@ type Source = Doc | Uint8Array | Blob;
 
 /** Render to bytes. */
 export const render = (doc: Doc, opts?: RenderOptions): Promise<Uint8Array> => Promise.resolve(core(doc, env, opts));
+
+/** @internal laid-out pages for featherpdf/preview */
+export const _sketch = (doc: Doc, opts?: RenderOptions) => Promise.resolve(sketch(doc, env, opts));
 
 export const toBlob = (doc: Doc, opts?: RenderOptions): Promise<Blob> =>
   render(doc, opts).then((b) => new Blob([b as BlobPart], { type: 'application/pdf' }));

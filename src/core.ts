@@ -7,7 +7,7 @@ import { stdFace, type Face } from './face.ts';
 import { cached, decode, imageKey, type Codec, type Shrink } from './image.ts';
 import { pick, type FontEntry } from './registry.ts';
 import { loadShaper } from './shape.ts';
-import { write, type Meta } from './render.ts';
+import { record, write, type Meta, type Sketch } from './render.ts';
 import { all, fail, then, type P } from './util.ts';
 
 export interface Env extends Codec {
@@ -43,7 +43,17 @@ let warned = false;
 
 export const title = (filename?: string) => filename?.replace(/\.pdf$/i, '');
 
-export const render = (el: unknown, env: Env, opts: RenderOptions = {}): P<Uint8Array> => {
+export const render = (el: unknown, env: Env, opts: RenderOptions = {}): P<Uint8Array> =>
+  then(prepare(el, env, opts), ({ ctx, meta, pages }) =>
+    then(write(ctx, meta, pages, env, opts.dpi ?? 300, opts.quality ?? 0.85), ({ w, root, info }) => w.out(root, info, env.deflate)),
+  );
+
+/** Pages laid out and recorded as drawing steps, for an on-screen preview (no PDF is built). */
+export const sketch = (el: unknown, env: Env, opts: RenderOptions = {}): P<Sketch> =>
+  then(prepare(el, env, opts), ({ ctx, pages }) => record(ctx, pages));
+
+/** Walk the elements and load every font and image the document uses. */
+const prepare = (el: unknown, env: Env, opts: RenderOptions): P<{ ctx: Ctx; meta: Meta; pages: Box[] }> => {
   const ctx = new Ctx();
   let meta: Meta = {};
   const pages: Box[] = [];
@@ -99,7 +109,5 @@ export const render = (el: unknown, env: Env, opts: RenderOptions = {}): P<Uint8
     // a broken image should not cost the whole document (react-pdf skips it too)
     jobs.push(job instanceof Promise ? job.catch((e) => console.warn('featherpdf: image skipped:', (e as Error).message)) : job);
   }
-  return then(all(jobs), () =>
-    then(write(ctx, meta, pages, env, opts.dpi ?? 300, opts.quality ?? 0.85), ({ w, root, info }) => w.out(root, info, env.deflate)),
-  );
+  return then(all(jobs), () => ({ ctx, meta, pages }));
 };

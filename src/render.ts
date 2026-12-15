@@ -119,8 +119,17 @@ interface Res {
   size: Map<Img, [number, number]>;
 }
 
+/** A run of text as the preview draws it: plain text at a baseline, in PDF coordinates. */
+export interface TextItem { x: number; y: number; t: string; f: Face; size: number; ls: number; c: number[] }
+
+/** One page for the preview: PDF graphics operators, with text items in drawing order. */
+export interface SketchPage { W: number; H: number; ops: (string | TextItem)[] }
+export interface Sketch { pages: SketchPage[]; imgs: Map<string, Img>; gs: Map<string, number> }
+
 class Canvas {
   s = '';
+  /** set when recording for the preview */
+  rec?: (string | TextItem)[];
   fill = '';
   stroke = '';
   lw = -1;
@@ -179,6 +188,11 @@ class Canvas {
   link(href: string, x: number, y: number, w: number, h: number) {
     const Y = this.H - y;
     this.annots.push(`<</Type/Annot/Subtype/Link/Rect[${num(x)} ${num(Y - h)} ${num(x + w)} ${num(Y)}]/Border[0 0 0]/A<</S/URI/URI${pdfText(href)}>>>>`);
+  }
+  /** record a text item for the preview, keeping its place among the graphics */
+  mark(t: TextItem) {
+    this.rec!.push(this.s, t);
+    this.s = '';
   }
   font(f: Face): string {
     let n = this.r.fonts.get(f);
@@ -348,7 +362,9 @@ const text = (cv: Canvas, b: Box, x0: number, y0: number, iw: number) => {
       if (t) {
         const f = r.f.face!;
         // spaces alone draw nothing: only their width, underline and link count
-        if (t.trim()) {
+        if (cv.rec) {
+          if (t.trim() && r.c) cv.mark({ x, y: base, t, f, size: r.size, ls: r.ls, c: r.c });
+        } else if (t.trim()) {
           const fn = `/${cv.font(f)} ${num(r.size)} Tf\n`;
           if (fn !== font) (out += fn), (font = fn);
           if (r.ls !== ls) (out += num(r.ls) + ' Tc\n'), (ls = r.ls);
@@ -394,6 +410,41 @@ const rebuild = (ctx: Ctx, b: Box, info: PageInfo) => {
   }
 };
 
+/** Paginate, lay out and draw every page, calling `done` with each page's canvas. */
+const eachPage = (ctx: Ctx, pages: Box[], res: Res, rec: boolean, done: (cv: Canvas, W: number, H: number) => void) => {
+  const docs: [Box, number, number, Box[]][] = pages.map((p) => {
+    const [W, H] = pageSize(p.p);
+    return [p, W, H, paginate(p, W, H)];
+  });
+  const total = docs.reduce((n, a) => n + a[3].length, 0);
+  let n = 0;
+  for (const [tpl, W, H, frags] of docs) {
+    frags.forEach((pg, sub) => {
+      const info: PageInfo = { pageNumber: ++n, totalPages: total, subPageNumber: sub + 1, subPageTotalPages: frags.length };
+      // fixed elements are rebuilt per page so page-number render props are fresh
+      pg = { ...pg, c: pg.c.map((c) => (c.fixed ? ctx.box(c.t, c.p, tpl.inh, info) || c : c)) };
+      rebuild(ctx, pg, info);
+      layout(pg, W, H);
+      const cv = new Canvas(H, res);
+      if (rec) cv.rec = [];
+      draw(cv, pg, 0, 0);
+      done(cv, W, H);
+    });
+  }
+};
+
+/** The document as drawing steps for an on-screen preview. */
+export const record = (ctx: Ctx, pages: Box[]): Sketch => {
+  const res: Res = { fonts: new Map(), imgs: new Map(), gs: new Map(), size: new Map() };
+  const out: SketchPage[] = [];
+  eachPage(ctx, pages, res, true, (cv, W, H) => {
+    cv.rec!.push(cv.s);
+    out.push({ W, H, ops: cv.rec! });
+  });
+  const inv = <K, V>(m: Map<K, V>) => new Map([...m].map(([k, v]) => [v, k]));
+  return { pages: out, imgs: inv(res.imgs) as Map<string, Img>, gs: inv(res.gs) as Map<string, number> };
+};
+
 export interface Meta {
   title?: string;
   author?: string;
@@ -408,29 +459,15 @@ export const write = (ctx: Ctx, meta: Meta, pages: Box[], env: Env, dpi: number 
   const w = new Writer();
   const pagesId = w.ref();
   const res: Res = { fonts: new Map(), imgs: new Map(), gs: new Map(), size: new Map() };
-  const docs: [Box, number, number, Box[]][] = pages.map((p) => {
-    const [W, H] = pageSize(p.p);
-    return [p, W, H, paginate(p, W, H)];
-  });
-  const total = docs.reduce((n, a) => n + a[3].length, 0);
   const kids: number[] = [];
-  let n = 0;
-  const [W0, H0] = docs.length ? [docs[0][1], docs[0][2]] : [595.28, 841.89];
-  for (const [tpl, W, H, frags] of docs) {
-    frags.forEach((pg, sub) => {
-      const info: PageInfo = { pageNumber: ++n, totalPages: total, subPageNumber: sub + 1, subPageTotalPages: frags.length };
-      // fixed elements are rebuilt per page so page-number render props are fresh
-      pg = { ...pg, c: pg.c.map((c) => (c.fixed ? ctx.box(c.t, c.p, tpl.inh, info) || c : c)) };
-      rebuild(ctx, pg, info);
-      layout(pg, W, H);
-      const cv = new Canvas(H, res);
-      draw(cv, pg, 0, 0);
+  const first = pages[0] ? pageSize(pages[0].p) : [595.28, 841.89];
+  const [W0, H0] = first;
+  eachPage(ctx, pages, res, false, (cv, W, H) => {
       const content = w.stream('', latin1(cv.s));
       const annots = cv.annots.map((a) => w.put(a) + ' 0 R').join(' ');
       const box = W !== W0 || H !== H0 ? `/MediaBox[0 0 ${num(W)} ${num(H)}]` : '';
       kids.push(w.put(`<</Type/Page/Parent ${pagesId} 0 R${box}/Contents ${content} 0 R${annots ? `/Annots[${annots}]` : ''}>>`));
-    });
-  }
+  });
   const dict = (m: Map<any, string>, f: (k: any, name: string) => number) => {
     let s = '';
     for (const [k, name] of m) s += `/${name} ${f(k, name)} 0 R`;

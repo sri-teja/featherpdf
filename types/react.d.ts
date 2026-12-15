@@ -7,7 +7,14 @@ export interface PdfState {
 
 export function usePDF(o?: { document?: unknown; filename?: string }): [PdfState, (doc: unknown) => void];
 export function BlobProvider(p: { document: unknown; filename?: string; children: (s: PdfState) => any }): any;
-/** An iframe preview using the browser's own PDF viewer. */
-export function PDFViewer(p: { children: unknown; width?: number | string; height?: number | string; showToolbar?: boolean; filename?: string; [k: string]: any }): any;
+/**
+ * Shows the document. `mode`: 'native' uses the browser's PDF viewer (zoom,
+ * print, search); 'canvas' draws the pages with featherpdf itself (no PDF is
+ * built; works on phones); 'auto' (default) picks native where browsers show
+ * PDFs well and canvas elsewhere.
+ */
+export function PDFViewer(p: { children: unknown; mode?: 'auto' | 'native' | 'canvas'; width?: number | string; height?: number | string; showToolbar?: boolean; filename?: string; [k: string]: any }): any;
+/** Whether this browser shows PDFs inline well (desktop browsers). */
+export function canShowPdf(): boolean;
 /** A link that downloads the document under `fileName`. */
 export function PDFDownloadLink(p: { document: unknown; fileName?: string; children?: any; [k: string]: any }): any;

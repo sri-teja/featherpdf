@@ -90,7 +90,7 @@ Change the import. `Document`, `Page`, `View`, `Text`, `Image`, `Link`,
 and `renderToFile` keep their react-pdf names and behaviour, and so does the
 default export: `ReactPDF.render(<Doc />, filePath)` writes a file on Node.
 `PDFViewer`, `PDFDownloadLink`, `BlobProvider` and `usePDF` come from
-`featherpdf/react` (0.6 KB).
+`featherpdf/react` (1 KB).
 
 Style objects are read once and the result is reused on every render, so a
 500-row table costs little more than one row. Create a new style object
@@ -169,6 +169,35 @@ multi-script Latin font becomes 74 KB this way.
 In browsers, fetch fonts when a document needs them rather than bundling
 them, and serve `.ttf` files with brotli compression: they download about as
 small as `.woff2`, and featherpdf needs no decoder.
+
+## Previews that work on phones
+
+Browsers on phones don't show PDFs inline: Android Chrome offers a download,
+and iPhone Safari shows only the first page. So `PDFViewer` picks how to show
+the document:
+
+- **Desktop browsers:** the browser's own PDF viewer, with zoom, print and
+  search.
+- **Phones and tablets:** featherpdf draws the pages itself on `<canvas>`.
+  It uses the same layout and the same font files as the PDF, so lines break
+  in the same places and every word sits where the PDF puts it. No PDF is
+  built, so it's quick: two pages draw in about 1-2 ms.
+
+```jsx
+import { PDFViewer } from 'featherpdf/react';
+
+<PDFViewer style={{ width: '100%', height: 600 }}>
+  <Invoice />
+</PDFViewer>
+
+<PDFViewer mode="canvas">…</PDFViewer> // always draw it ourselves ('native' for always the browser's)
+```
+
+The canvas code (1.3 KB) loads only when it's used. Text in the canvas
+preview can't be selected, and links aren't clickable; offer the real PDF
+with `PDFDownloadLink` or `download()` for that. Without React,
+`toCanvases(doc, { width })` from `featherpdf/preview` returns one canvas
+per page.
 
 ## What makes the files small
 
