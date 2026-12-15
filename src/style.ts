@@ -38,6 +38,8 @@ const border = (v: unknown): [unknown, string, string] => {
 };
 
 const set = (o: Style, k: string, v: unknown) => {
+  if (k === 'marginHorizontal' || k === 'marginLeft') o.autoLeft = v === 'auto';
+  if (k === 'marginHorizontal' || k === 'marginRight') o.autoRight = v === 'auto';
   switch (k) {
     case 'margin':
     case 'padding':
@@ -95,12 +97,15 @@ const set = (o: Style, k: string, v: unknown) => {
 };
 
 /** Flatten style arrays (falsy entries skipped) into one longhand object. */
-export const flat = (s: unknown, o: Style = {}): Style => {
+export const flat = (s: unknown, o: Style = {}, width = 0): Style => {
   if (!s) return o;
-  if (Array.isArray(s)) for (const x of s) flat(x, o);
+  if (Array.isArray(s)) for (const x of s) flat(x, o, width);
   else for (const k in s as Style) {
     const v = (s as Style)[k];
-    if (v !== undefined && v !== null) set(o, k, v);
+    if (k.startsWith('@media')) {
+      const m = /^@media\s+\(?(min|max)-width:\s*([\d.]+)(?:pt|px)?\)?$/.exec(k);
+      if (m && (m[1] === 'min' ? width >= +m[2] : width <= +m[2])) flat(v, o, width);
+    } else if (v !== undefined && v !== null) set(o, k, v);
   }
   return o;
 };
@@ -108,21 +113,26 @@ export const flat = (s: unknown, o: Style = {}): Style => {
 // Flattened styles, cached by the style objects they came from (a trie for
 // arrays), so the 500 rows of a table share one object and everything
 // computed from it. Inline style objects are new on each render and just miss.
-type Node = { n?: WeakMap<object, Node>; v?: Style };
+type Node = { n?: WeakMap<object, Node>; v?: Style; width?: number };
 const root: Node = {};
 const EMPTY: Style = {};
-export const flatC = (s: unknown): Style => {
+export const flatC = (s: unknown, width = 0): Style => {
   if (!s) return EMPTY;
   const list = Array.isArray(s) ? s : [s];
   let node = root;
   for (const x of list) {
     if (!x) continue;
-    if (typeof x !== 'object' || Array.isArray(x)) return flat(s);
+    if (typeof x !== 'object' || Array.isArray(x)) return flat(s, {}, width);
     let next = (node.n ||= new WeakMap()).get(x);
     if (!next) node.n.set(x, (next = {}));
     node = next;
   }
-  return node === root ? EMPTY : (node.v ||= flat(s));
+  if (node === root) return EMPTY;
+  if (!node.v || node.width !== width) {
+    node.width = width;
+    node.v = flat(s, {}, width);
+  }
+  return node.v;
 };
 
 const IH = new WeakMap<Style, WeakMap<Style, Style>>();

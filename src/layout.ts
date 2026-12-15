@@ -244,12 +244,12 @@ const wrap = (b: Box, max: number): Line[] => {
 // intrinsic widths -----------------------------------------------------------
 
 /** max-content width: the widest the box wants to be. */
-export const maxContent = (b: Box): number => {
-  if (b.mc !== undefined) return b.mc;
+export const maxContent = (b: Box, ref = 0): number => {
+  if (!ref && b.mc !== undefined) return b.mc;
   const s = b.s;
   const P = sides(s, 'padding', 0);
   const B = borders(s);
-  let w = len(s.width, 0);
+  let w = len(s.width, ref);
   if (w === undefined) {
     let c = 0;
     if (b.k === 'text') {
@@ -266,7 +266,7 @@ export const maxContent = (b: Box): number => {
       for (const k of b.c) {
         if (k.abs) continue;
         const m = sides(k.s, 'margin', 0);
-        const kw = maxContent(k) + m[1] + m[3];
+        const kw = maxContent(k, Math.max(0, ref - P[1] - P[3] - B[1] - B[3])) + m[1] + m[3];
         c = row ? c + kw : Math.max(c, kw);
         n++;
       }
@@ -274,7 +274,9 @@ export const maxContent = (b: Box): number => {
     }
     w = c + P[1] + P[3] + B[1] + B[3];
   }
-  return (b.mc = clamp(w, s, 'Width', 0));
+  w = clamp(w, s, 'Width', ref);
+  if (!ref) b.mc = w;
+  return w;
 };
 
 const explicitW = (b: Box, ref: number): number | undefined => {
@@ -361,7 +363,11 @@ const flow = (b: Box, iw: number, ih: number | undefined, ox: number, oy: number
       const m = M[i];
       const a = al(c);
       const avail = iw - m[1] - m[3];
-      const cw = explicitW(c, iw) ?? (a === 'stretch' && c.k !== 'img' ? avail : Math.min(maxContent(c), avail));
+      const stretch = a === 'stretch' && c.k !== 'img' && !c.s.autoLeft && !c.s.autoRight;
+      let cw = explicitW(c, iw) ?? (stretch ? avail : Math.min(maxContent(c), avail));
+      if (c.k === 'img' && c.ir?.img && c.s.width === undefined && typeof c.s.maxHeight === 'number') {
+        cw = Math.min(cw, c.s.maxHeight * c.ir.img.w / c.ir.img.h);
+      }
       widths.push(cw);
       layout(c, cw, explicitH(c, ih), iw);
       y += m[0] + m[2] + c.h + (i ? gap : 0);
@@ -386,7 +392,9 @@ const flow = (b: Box, iw: number, ih: number | undefined, ox: number, oy: number
       const m = M[i];
       const a = al(c);
       const space = iw - m[1] - m[3] - c.w;
-      c.x = ox + m[3] + (a === 'center' ? space / 2 : a === 'flex-end' ? space : 0);
+      const offset = c.s.autoLeft ? Math.max(0, space) / (c.s.autoRight ? 2 : 1)
+        : c.s.autoRight ? 0 : a === 'center' ? space / 2 : a === 'flex-end' ? space : 0;
+      c.x = ox + m[3] + offset;
       c.y = cy + m[0];
       cy = c.y + c.h + m[2] + gap + between;
       shift(c, iw, ih);
@@ -394,30 +402,33 @@ const flow = (b: Box, iw: number, ih: number | undefined, ox: number, oy: number
     return y;
   }
 
-  if (s.flexWrap === 'wrap' && n > 1) {
+  if (s.flexWrap === 'wrap') {
+    // Resolve nested percentage cells against the available line width.
+    // Use the same bases for line breaking and final placement.
+    const bases = kids.map((c) => len(c.s.flexBasis, iw) ?? explicitW(c, iw) ?? Math.min(iw, maxContent(c, iw)));
     // break into lines at each child's base size, then lay out each line as its own row
     const rg = len(s.rowGap, iw) || 0;
     const lines: number[][] = [[]];
     let used = 0;
     kids.forEach((c, i) => {
-      const w = (len(c.s.flexBasis, iw) ?? explicitW(c, iw) ?? maxContent(c)) + M[i][1] + M[i][3];
+      const w = bases[i] + M[i][1] + M[i][3];
       const cur = lines[lines.length - 1];
       if (cur.length && used + gap + w > iw + 1e-6) lines.push([i]), (used = w);
       else cur.push(i), (used += (cur.length > 1 ? gap : 0) + w);
     });
     let y = 0;
     lines.forEach((ix, k) => {
-      y += (k ? rg : 0) + rowLine(b, ix.map((i) => kids[i]), ix.map((i) => M[i]), iw, lines.length === 1 ? ih : undefined, ox, oy + y, gap, al);
+      y += (k ? rg : 0) + rowLine(b, ix.map((i) => kids[i]), ix.map((i) => M[i]), iw, lines.length === 1 ? ih : undefined, ox, oy + y, gap, al, ix.map((i) => bases[i]));
     });
     return ih !== undefined ? Math.max(y, ih) : y;
   }
   return rowLine(b, kids, M, iw, ih, ox, oy, gap, al);
 };
 
-const rowLine = (b: Box, kids: Box[], M: number[][], iw: number, ih: number | undefined, ox: number, oy: number, gap: number, al: (c: Box) => string): number => {
+const rowLine = (b: Box, kids: Box[], M: number[][], iw: number, ih: number | undefined, ox: number, oy: number, gap: number, al: (c: Box) => string, bases?: number[]): number => {
   const jc = b.s.justifyContent || 'flex-start';
   const n = kids.length;
-  const size = kids.map((c) => len(c.s.flexBasis, iw) ?? explicitW(c, iw) ?? maxContent(c));
+  const size = bases ?? kids.map((c) => len(c.s.flexBasis, iw) ?? explicitW(c, iw) ?? maxContent(c));
   let used = gap * Math.max(0, n - 1);
   kids.forEach((c, i) => (used += size[i] + M[i][1] + M[i][3]));
   let free = iw - used;

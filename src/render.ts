@@ -17,7 +17,7 @@ const SIZES: Record<string, [number, number]> = {
   LETTER: [612, 792], LEGAL: [612, 1008], TABLOID: [792, 1224], EXECUTIVE: [521.86, 756],
 };
 
-const pageSize = (p: Record<string, any>): [number, number] => {
+export const pageSize = (p: Record<string, any>): [number, number] => {
   const z = p.size ?? 'A4';
   let s: [number, number] =
     typeof z === 'string' ? SIZES[z.toUpperCase()] || SIZES.A4
@@ -35,7 +35,7 @@ const isRow = (b: Box) => String(b.s.flexDirection || 'column').startsWith('row'
 
 /** Split a box so its first part ends at `avail` (measured from its top). */
 const splitBox = (b: Box, avail: number): [Box | null, Box | null] => {
-  if (!b.wrap || b.k === 'img' || b.abs || (b.k === 'view' && isRow(b)) || b.s.height !== undefined) return [null, b];
+  if (b.fixed || !b.wrap || b.k === 'img' || b.abs || (b.k === 'view' && isRow(b)) || b.s.height !== undefined) return [null, b];
   const P = sides(b.s, 'padding', 0);
   const B = borders(b.s);
   if (b.k === 'text') {
@@ -82,10 +82,16 @@ const paginate = (page: Box, W: number, H: number): Box[] => {
   const after: Box[] = [];
   const pinned: Box[] = [];
   let rest: Box[] = [];
-  for (const c of page.c) {
-    if (c.fixed) (c.abs ? pinned : rest.length ? after : before).push(c);
+  // Only trailing fixed blocks are footers. Keep intermediate fixed blocks
+  // in source order on their first page, then repeat them above later content.
+  let lastBody = page.c.length - 1;
+  while (lastBody >= 0 && (page.c[lastBody].fixed || page.c[lastBody].abs)) lastBody--;
+  page.c.forEach((c, i) => {
+    if (c.fixed && c.abs) pinned.push(c);
+    else if (c.fixed && !rest.length) before.push(c);
+    else if (c.fixed && i > lastBody) after.push(c);
     else rest.push(c);
-  }
+  });
   const P = sides(page.s, 'padding', W);
   const B = borders(page.s);
   const bottom = H - P[2] - B[2];
@@ -110,6 +116,7 @@ const paginate = (page: Box, W: number, H: number): Box[] => {
     out.push({ ...page, c: [...head, ...after, ...pinned] });
     if (!tail.length) break;
     fresh = kids.includes(tail[0]) ? undefined : tail[0];
+    for (const c of head.slice(before.length)) if (c.fixed) before.push(c);
     rest = tail;
   }
   return out;
@@ -457,6 +464,7 @@ const eachPage = (ctx: Ctx, pages: Box[], res: Res, rec: boolean, done: (cv: Can
   const total = docs.reduce((n, a) => n + a[3].length, 0);
   let n = 0;
   for (const [tpl, W, H, frags] of docs) {
+    ctx.pageWidth = W;
     frags.forEach((pg, sub) => {
       const info: PageInfo = { pageNumber: ++n, totalPages: total, subPageNumber: sub + 1, subPageTotalPages: frags.length };
       // fixed elements are rebuilt per page so page-number render props are fresh

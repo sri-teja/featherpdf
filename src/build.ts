@@ -116,6 +116,7 @@ const LINK = { color: 'blue', textDecoration: 'underline' };
 const PH: PageInfo = { pageNumber: 1, totalPages: 1, subPageNumber: 1, subPageTotalPages: 1 };
 
 export class Ctx {
+  pageWidth = 0;
   fonts = new Map<string, FontRef>();
   imgs = new Map<unknown, ImgRef>();
   /** set once loading is done: resolves fonts first seen while drawing (page-number render props) */
@@ -172,8 +173,8 @@ export class Ctx {
       children,
       (t, p) => {
         const k = t.toLowerCase();
-        if (k === 'text') this.runs(out, p.children, { ...s, ...flat(p.style) }, href);
-        else if (k === 'link') this.runs(out, p.children, { ...s, ...LINK, ...flat(p.style) }, p.src ?? p.href);
+        if (k === 'text') this.runs(out, p.children, { ...s, ...flat(p.style, {}, this.pageWidth) }, href);
+        else if (k === 'link') this.runs(out, p.children, { ...s, ...LINK, ...flat(p.style, {}, this.pageWidth) }, p.src ?? p.href);
       },
       (str) => out.push(this.run(str, s, href)),
     );
@@ -190,7 +191,7 @@ export class Ctx {
   box(type: string, p: Record<string, any>, inh: Style, info: PageInfo = PH): Box | null {
     const k = KIND[type.toLowerCase()];
     if (!k) fail(`<${type}> is not supported`);
-    const s = flatC(p.style);
+    const s = flatC(p.style, this.pageWidth);
     if (s.display === 'none') return null;
     const href = k === 'link' ? p.src ?? p.href : undefined;
     const b: Box = {

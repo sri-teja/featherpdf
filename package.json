@@ -1,6 +1,6 @@
 {
   "name": "featherpdf",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The lightest PDF generator: write documents in JSX, get small PDFs fast, in the browser and on Node.",
   "license": "MIT",
   "type": "module",

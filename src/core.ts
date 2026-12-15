@@ -7,7 +7,7 @@ import { stdFace, type Face } from './face.ts';
 import { cached, decode, imageKey, type Codec, type Shrink } from './image.ts';
 import { pick, type FontEntry } from './registry.ts';
 import { loadShaper } from './shape.ts';
-import { record, write, type Meta, type Sketch } from './render.ts';
+import { pageSize, record, write, type Meta, type Sketch } from './render.ts';
 import { all, fail, then, type P } from './util.ts';
 
 export interface Env extends Codec {
@@ -59,6 +59,7 @@ const prepare = (el: unknown, env: Env, opts: RenderOptions): P<{ ctx: Ctx; meta
   const pages: Box[] = [];
   const page = (t: string, p: Record<string, any>) => {
     if (t.toLowerCase() !== 'page') fail(`<Document> children must be <Page>, got <${t}>`);
+    ctx.pageWidth = pageSize(p)[0];
     pages.push(ctx.box(t, p, {})!);
   };
   walk(
