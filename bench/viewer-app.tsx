@@ -6,7 +6,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { Document, enableShaping, Font, Image, Link, Page, Text, toBlob, View } from '../src/index.ts';
-import { toCanvases } from '../src/preview.ts';
+import { mountViewer, toCanvases, toPages } from '../src/preview.ts';
 import { PDFViewer } from '../src/react.ts';
 import { rupee } from '../src/rupee.ts';
 
@@ -15,7 +15,8 @@ Font.register({ family: 'Uni', src: 'out/uni.ttf' });
 enableShaping(() => import('harfbuzzjs'));
 
 const h = React.createElement as any;
-const rows = Array.from({ length: 34 }, (_, i) =>
+const N = +(new URLSearchParams(location.search).get('rows') || 34);
+const rows = Array.from({ length: N }, (_, i) =>
   h(View, { key: i, style: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: '#e6e4de', paddingVertical: 5 } },
     h(Text, { style: { flex: 1 } }, `Product line ${i + 1}: hand-finished oak shelf`),
     h(Text, { style: { width: 80, textAlign: 'right', fontFamily: ['Helvetica', 'Rupee'] } }, `₹${(12.5 + i * 3.25).toFixed(2)}`)));
@@ -44,5 +45,5 @@ const App = () =>
     h('div', { style: { flex: 1, display: 'flex', flexDirection: 'column' } }, h('b', null, 'canvas'), h(PDFViewer, { mode: 'canvas', style: { flex: 1 } }, doc)),
     h('div', { style: { flex: 1, display: 'flex', flexDirection: 'column' } }, h('b', null, 'native'), h(PDFViewer, { mode: 'native', style: { flex: 1, border: 0 } }, doc)));
 
-(window as any).__t = { toCanvases, toBlob, doc };
+(window as any).__t = { toCanvases, toPages, toBlob, doc, mountViewer };
 createRoot(document.getElementById('app')!).render(h(App));

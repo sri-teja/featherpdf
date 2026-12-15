@@ -52,6 +52,37 @@ const bitmap = (i: Img) => {
 const rgb = (c: number[]) => `rgb(${c[0] * 255},${c[1] * 255},${c[2] * 255})`;
 const TOK = /\[[^\]]*\]|\/[^\s/[\]()<>]+|\S+/g;
 
+// Drawing steps are parsed once per page into [operator, ...numbers or name]
+// lists, so zooming or scrolling back repaints without re-reading text.
+type Op = TextItem | (string | number | number[])[];
+const compiled = new WeakMap<SketchPage, Op[]>();
+const compile = (p: SketchPage): Op[] => {
+  let out = compiled.get(p);
+  if (out) return out;
+  out = [];
+  let a: (string | number | number[])[] = [];
+  for (const op of p.ops) {
+    if (typeof op !== 'string') {
+      out.push(op);
+      continue;
+    }
+    for (const m of op.matchAll(TOK)) {
+      const t = m[0];
+      const n = +t;
+      if (t[0] === '[') a.push(t.slice(1, -1).trim().split(/\s+/).filter(Boolean).map(Number));
+      else if (t[0] === '/') a.push(t.slice(1));
+      else if (n === n) a.push(n);
+      else {
+        a.unshift(t);
+        out.push(a);
+        a = [];
+      }
+    }
+  }
+  compiled.set(p, out);
+  return out;
+};
+
 const paint = (g: CanvasRenderingContext2D, p: SketchPage, k: number, sk: Sketch, fonts: Map<Face, string>, bms: Map<Img, ImageBitmap | null>) => {
   g.setTransform(k, 0, 0, -k, 0, p.H * k); // PDF space: y up, origin bottom left
   g.fillStyle = '#fff';
@@ -60,51 +91,42 @@ const paint = (g: CanvasRenderingContext2D, p: SketchPage, k: number, sk: Sketch
   g.lineWidth = 1;
   g.beginPath();
   let clip = false;
-  const a: any[] = [];
-  for (const op of p.ops) {
-    if (typeof op !== 'string') {
+  for (const op of compile(p)) {
+    if (!Array.isArray(op)) {
       text(g, op, fonts);
       continue;
     }
-    for (const m of op.matchAll(TOK)) {
-      const t = m[0];
-      const n = +t;
-      if (t[0] === '[' || t[0] === '/' || n === n) {
-        a.push(t[0] === '[' ? t.slice(1, -1).trim().split(/\s+/).filter(Boolean).map(Number) : t[0] === '/' ? t.slice(1) : n);
-        continue;
-      }
-      switch (t) {
-        case 'q': g.save(); break;
-        case 'Q': g.restore(); break;
-        case 'cm': g.transform(a[0], a[1], a[2], a[3], a[4], a[5]); break;
-        case 're': g.rect(a[0], a[1], a[2], a[3]); break;
-        case 'm': g.moveTo(a[0], a[1]); break;
-        case 'l': g.lineTo(a[0], a[1]); break;
-        case 'c': g.bezierCurveTo(a[0], a[1], a[2], a[3], a[4], a[5]); break;
-        case 'h': g.closePath(); break;
-        case 'f': g.fill(); g.beginPath(); break;
-        case 'S': g.stroke(); g.beginPath(); break;
-        case 'W': clip = true; break;
-        case 'n': if (clip) g.clip(); clip = false; g.beginPath(); break;
-        case 'g': g.fillStyle = rgb([a[0], a[0], a[0]]); break;
-        case 'rg': g.fillStyle = rgb(a); break;
-        case 'G': g.strokeStyle = rgb([a[0], a[0], a[0]]); break;
-        case 'RG': g.strokeStyle = rgb(a); break;
-        case 'w': g.lineWidth = a[0]; break;
-        case 'd': g.setLineDash(a[0]); g.lineDashOffset = a[1]; break;
-        case 'gs': g.globalAlpha = sk.gs.get(a[0]) ?? 1; break;
-        case 'Do': {
-          const bm = bms.get(sk.imgs.get(a[0])!);
-          if (bm) {
-            // the image fills the unit square of the current transform, first row at the top
-            g.save();
-            g.transform(1, 0, 0, -1, 0, 1);
-            g.drawImage(bm, 0, 0, 1, 1);
-            g.restore();
-          }
+    const a = op as any[];
+    switch (a[0]) {
+      case 'q': g.save(); break;
+      case 'Q': g.restore(); break;
+      case 'cm': g.transform(a[1], a[2], a[3], a[4], a[5], a[6]); break;
+      case 're': g.rect(a[1], a[2], a[3], a[4]); break;
+      case 'm': g.moveTo(a[1], a[2]); break;
+      case 'l': g.lineTo(a[1], a[2]); break;
+      case 'c': g.bezierCurveTo(a[1], a[2], a[3], a[4], a[5], a[6]); break;
+      case 'h': g.closePath(); break;
+      case 'f': g.fill(); g.beginPath(); break;
+      case 'S': g.stroke(); g.beginPath(); break;
+      case 'W': clip = true; break;
+      case 'n': if (clip) g.clip(); clip = false; g.beginPath(); break;
+      case 'g': g.fillStyle = rgb([a[1], a[1], a[1]]); break;
+      case 'rg': g.fillStyle = rgb([a[1], a[2], a[3]]); break;
+      case 'G': g.strokeStyle = rgb([a[1], a[1], a[1]]); break;
+      case 'RG': g.strokeStyle = rgb([a[1], a[2], a[3]]); break;
+      case 'w': g.lineWidth = a[1]; break;
+      case 'd': g.setLineDash(a[1]); g.lineDashOffset = a[2]; break;
+      case 'gs': g.globalAlpha = sk.gs.get(a[1]) ?? 1; break;
+      case 'Do': {
+        const bm = bms.get(sk.imgs.get(a[1])!);
+        if (bm) {
+          // the image fills the unit square of the current transform, first row at the top
+          g.save();
+          g.transform(1, 0, 0, -1, 0, 1);
+          g.drawImage(bm, 0, 0, 1, 1);
+          g.restore();
         }
       }
-      a.length = 0;
     }
   }
 };
@@ -160,7 +182,7 @@ export const toCanvases = async (doc: unknown, o: PreviewOptions = {}): Promise<
 let styled = false;
 const STYLE =
   '.fpdf-text{position:absolute;inset:0;overflow:hidden;line-height:1;color:transparent;-webkit-text-size-adjust:none;text-size-adjust:none}' +
-  '.fpdf-text span{position:absolute;white-space:pre;transform-origin:0 0;cursor:text}' +
+  '.fpdf-text span{position:absolute;white-space:pre;line-height:1;transform-origin:0 0;cursor:text}' +
   '.fpdf-text ::selection{background:rgba(0,100,255,.25);color:transparent}' +
   '.fpdf-text a{position:absolute;z-index:2}' +
   '.fpdf-text span{z-index:1}' +
@@ -196,13 +218,9 @@ const style = () => {
   document.head.appendChild(st);
 };
 
-const pageDiv = (st: State, p: SketchPage, cssW: number, g: CanvasRenderingContext2D, ratio = st.ratio): HTMLDivElement => {
-  const { sk, fonts, bms } = st;
-  const s = cssW / p.W; // CSS px per point
-  const page = document.createElement('div');
-  page.style.cssText = `position:relative;width:${cssW}px;height:${(cssW * p.H) / p.W}px`;
-  const c = canvas(p, cssW, ratio, sk, fonts, bms);
-  c.style.display = 'block';
+/** The invisible text layer of a page at `s` CSS px per point: selectable text and links. */
+const textLayer = (st: State, p: SketchPage, s: number, g: CanvasRenderingContext2D): HTMLDivElement => {
+  const { fonts } = st;
   const layer = document.createElement('div');
   layer.className = 'fpdf-text';
   for (const op of p.ops) {
@@ -212,7 +230,6 @@ const pageDiv = (st: State, p: SketchPage, cssW: number, g: CanvasRenderingConte
     const font = fonts.get(op.f)!.replace('{size}', String(px));
     span.textContent = op.a ? op.t + ' ' : op.t;
     span.style.font = font;
-    span.style.lineHeight = '1';
     // place the baseline where the canvas drew it: with line-height 1 the
     // baseline sits half the leftover leading plus the ascender below the top
     const asc = op.f.asc;
@@ -240,7 +257,15 @@ const pageDiv = (st: State, p: SketchPage, cssW: number, g: CanvasRenderingConte
   end.className = 'fpdf-end';
   layer.append(end);
   blank(layer, end);
-  page.append(c, layer);
+  return layer;
+};
+
+const pageDiv = (st: State, p: SketchPage, cssW: number, g: CanvasRenderingContext2D, ratio = st.ratio): HTMLDivElement => {
+  const page = document.createElement('div');
+  page.style.cssText = `position:relative;width:${cssW}px;height:${(cssW * p.H) / p.W}px`;
+  const c = canvas(p, cssW, ratio, st.sk, st.fonts, st.bms);
+  c.style.display = 'block';
+  page.append(c, textLayer(st, p, cssW / p.W, g));
   return page;
 };
 
@@ -338,6 +363,7 @@ const ICON: Record<string, string> = {
 };
 const STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 const PX = 96 / 72; // 100% = the page's real size on screen
+const LAYER = 2; // CSS px per point that text layers are built at
 const GAP = 12;
 
 const BAR_STYLE =
@@ -357,6 +383,8 @@ const BAR_STYLE =
   '.fpdf-sheet{width:max-content;min-width:100%;padding:12px;box-sizing:border-box}' +
   '.fpdf-row{display:flex;justify-content:center;gap:12px;margin-bottom:12px}' +
   '.fpdf-pg{position:relative;flex:none;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2)}.fpdf-sheet>.fpdf-pg{margin:0 auto 12px}' +
+  // pages off screen skip layout and paint (they stay findable)
+  '.fpdf-sheet .fpdf-pg{content-visibility:auto}' +
   '.fpdf-pg>div{position:absolute;left:0;top:0;transform-origin:0 0}' +
   '.fpdf-side{flex:none;width:0;overflow:auto;background:#f7f7f7;border-right:1px solid #ddd;visibility:hidden}' +
   '.fpdf-side.open{width:152px;visibility:visible}' +
@@ -475,7 +503,92 @@ export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}
     const sw = (scroller.clientWidth - 2 * GAP - GAP * (n - 1)) / w;
     return Math.max(0.05, m === 'page' ? Math.min(sw, (scroller.clientHeight - 2 * GAP) / h) : sw);
   };
-  const box = (p: SketchPage, sc: number, ratio?: number) => turned(pageDiv(st!, p, p.W * sc, g, ratio), p.W * sc, p.H * sc, rot);
+  // Pages: a box of the right size each; the text layer is built once and
+  // scaled with CSS, and canvases are painted only near the view (and
+  // dropped far from it), so zoom and big documents stay quick.
+  interface PV { p: SketchPage; box: HTMLElement; inner: HTMLElement; layer?: HTMLElement; base: number; cv?: HTMLCanvasElement; k: number; near: boolean }
+  let views: PV[] = [];
+  let viewsFor: State | undefined;
+  const ratio = () => (typeof devicePixelRatio === 'number' ? devicePixelRatio : 1);
+  const ensureLayer = (v: PV) => {
+    if (v.layer || viewsFor !== st) return;
+    const p = v.p;
+    // built at one comfortable size and scaled: tiny font sizes would round glyph metrics
+    const layer = textLayer(st!, p, LAYER, g);
+    layer.style.cssText = `width:${p.W * LAYER}px;height:${p.H * LAYER}px;right:auto;bottom:auto;transform-origin:0 0`;
+    v.layer = layer;
+    v.base = LAYER;
+    v.inner.append(layer);
+    place(v);
+  };
+  // text layers for pages out of view are built when the browser is idle
+  let idle = 0;
+  const later = (fn: (deadline?: IdleDeadline) => void) =>
+    typeof requestIdleCallback === 'function' ? requestIdleCallback(fn, { timeout: 500 }) : (setTimeout(fn, 16) as unknown as number);
+  const fillLayers = (d?: IdleDeadline) => {
+    idle = 0;
+    let n = 0;
+    for (const v of views) {
+      if (v.layer) continue;
+      if (d ? d.timeRemaining() < 4 : n++ >= 4) return void (idle = later(fillLayers));
+      ensureLayer(v);
+    }
+  };
+  const paintView = (v: PV) => {
+    ensureLayer(v);
+    if (v.k === scale && v.cv) return;
+    const c = canvas(v.p, v.p.W * scale, st!.ratio || ratio(), st!.sk, st!.fonts, st!.bms);
+    c.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%';
+    v.cv ? v.cv.replaceWith(c) : v.inner.prepend(c);
+    v.cv = c;
+    v.k = scale;
+  };
+  const io =
+    typeof IntersectionObserver === 'function'
+      ? new IntersectionObserver(
+          (es) => {
+            for (const e of es) {
+              const v = views[+(e.target as HTMLElement).dataset.i!];
+              if (!v || v.box !== e.target) continue;
+              v.near = e.isIntersecting;
+              if (v.near) paintView(v);
+              else if (v.cv) {
+                // far away: free the pixels (phones run out of canvas memory)
+                v.cv.width = v.cv.height = 0;
+                v.cv.remove();
+                v.cv = undefined;
+              }
+            }
+          },
+          { root: scroller, rootMargin: '100% 50%' },
+        )
+      : null;
+  const place = (v: PV) => {
+    const w = v.p.W * scale, h = v.p.H * scale;
+    const side = rot % 180 !== 0;
+    v.box.style.width = (side ? h : w) + 'px';
+    v.box.style.height = (side ? w : h) + 'px';
+    v.inner.style.width = w + 'px';
+    v.inner.style.height = h + 'px';
+    v.inner.style.transform = rot === 90 ? `translate(${h}px,0) rotate(90deg)` : rot === 180 ? `translate(${w}px,${h}px) rotate(180deg)` : rot === 270 ? `translate(0,${w}px) rotate(270deg)` : '';
+    if (v.layer) v.layer.style.transform = scale === v.base ? '' : `scale(${scale / v.base})`;
+  };
+  const build = () => {
+    io?.disconnect();
+    for (const v of views) if (v.cv) v.cv.width = v.cv.height = 0;
+    viewsFor = st;
+    views = st!.sk.pages.map((p, i) => {
+      const box = el_('div', 'fpdf-pg');
+      box.dataset.i = String(i);
+      const inner = el_('div');
+      box.append(inner);
+      const v: PV = { p, box, inner, base: scale, k: 0, near: false };
+      io?.observe(box);
+      return v;
+    });
+    if (idle && typeof cancelIdleCallback === 'function') cancelIdleCallback(idle);
+    idle = later(fillLayers);
+  };
 
   const show = (next: number, keep: 'view' | 'page' = 'view') => {
     if (!st) return;
@@ -483,7 +596,11 @@ export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}
     const fx = (scroller.scrollLeft + scroller.clientWidth / 2) / (scroller.scrollWidth || 1);
     const fy = (scroller.scrollTop + scroller.clientHeight / 2) / (scroller.scrollHeight || 1);
     scale = next;
-    boxes = st.sk.pages.map((p) => box(p, scale));
+    if (viewsFor !== st) build();
+    for (const v of views) place(v);
+    // pages already on screen: repaint at the new size (meanwhile the old canvas stretches)
+    for (const v of views) if (v.near || !io) paintView(v);
+    boxes = views.map((v) => v.box);
     if (two) {
       const rows: HTMLElement[] = [];
       for (let i = 0; i < boxes.length; i += 2) {
@@ -557,21 +674,42 @@ export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}
   // thumbnails
   let thumbsFor: unknown;
   let thumbsRot = 0;
+  // thumbnails: painted as they scroll into the sidebar
+  const tio =
+    typeof IntersectionObserver === 'function'
+      ? new IntersectionObserver(
+          (es) => {
+            for (const e of es) {
+              const d = e.target as HTMLElement & { paint?: () => void };
+              if (e.isIntersecting && d.paint) d.paint(), (d.paint = undefined), tio!.unobserve(d);
+            }
+          },
+          { root: side, rootMargin: '200px 0px' },
+        )
+      : null;
   const thumbs = () => {
     if (!st || !side.classList.contains('open') || (thumbsFor === st && thumbsRot === rot)) return;
     thumbsFor = st;
     thumbsRot = rot;
+    tio?.disconnect();
+    const now = st;
     side.replaceChildren(
       ...st.sk.pages.map((p, i) => {
         const b = el_('button');
         b.type = 'button';
         b.setAttribute('aria-label', 'Page ' + (i + 1));
         const s = 112 / Math.max(...dims(p));
-        const c = canvas(p, p.W * s, (typeof devicePixelRatio === 'number' ? devicePixelRatio : 1), st!.sk, st!.fonts, st!.bms);
-        c.style.display = 'block';
-        const d = el_('div');
-        d.append(c);
-        b.append(turned(d, p.W * s, p.H * s, rot), el_('div', '', String(i + 1)));
+        const d = el_('div') as HTMLDivElement & { paint?: () => void };
+        d.style.cssText = `width:${p.W * s}px;height:${p.H * s}px`;
+        d.paint = () => {
+          const c = canvas(p, p.W * s, ratio(), now.sk, now.fonts, now.bms);
+          c.style.display = 'block';
+          d.append(c);
+        };
+        const t = turned(d, p.W * s, p.H * s, rot);
+        if (tio) tio.observe(d);
+        else d.paint();
+        b.append(t, el_('div', '', String(i + 1)));
         b.onclick = () => {
           goTo(i);
           if (el.classList.contains('fpdf-narrow')) toggleSide(false);
@@ -772,6 +910,11 @@ export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}
     destroy: () => {
       run++;
       ro?.disconnect();
+      io?.disconnect();
+      tio?.disconnect();
+      if (idle && typeof cancelIdleCallback === 'function') cancelIdleCallback(idle);
+      for (const v of views) if (v.cv) v.cv.width = v.cv.height = 0;
+      views = [];
       closeMenu();
       el.removeEventListener('keydown', key);
       el.classList.remove('fpdf-v', 'fpdf-narrow');
