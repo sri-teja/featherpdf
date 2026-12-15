@@ -2,6 +2,7 @@
 // lay out, draw -> bytes. Platform specifics (compression, loading) come in
 // through `Env`, so the same core runs in browsers, Node, Bun, Deno and Workers.
 
+import { protect, type Primitives, type SecurityOptions } from './security.ts';
 import { Ctx, walk, type Box, type FontRef } from './build.ts';
 import { stdFace, type Face } from './face.ts';
 import { cached, decode, imageKey, type Codec, type Shrink } from './image.ts';
@@ -13,6 +14,7 @@ import { all, fail, then, type P } from './util.ts';
 export interface Env extends Codec {
   load: (src: unknown) => P<Uint8Array>;
   shrink?: Shrink;
+  crypto?: Primitives;
 }
 
 export interface RenderOptions {
@@ -44,8 +46,9 @@ let warned = false;
 export const title = (filename?: string) => filename?.replace(/\.pdf$/i, '');
 
 export const render = (el: unknown, env: Env, opts: RenderOptions = {}): P<Uint8Array> =>
-  then(prepare(el, env, opts), ({ ctx, meta, pages }) =>
-    then(write(ctx, meta, pages, env, opts.dpi ?? 300, opts.quality ?? 0.85), ({ w, root, info }) => w.out(root, info, env.deflate)),
+  then(prepare(el, env, opts), ({ ctx, meta, pages, security }) =>
+    then(protect(security, env.crypto), protection =>
+      then(write(ctx, meta, pages, env, opts.dpi ?? 300, opts.quality ?? 0.85), ({ w, root, info }) => w.out(root, info, env.deflate, protection))),
   );
 
 /** Pages laid out and recorded as drawing steps, for an on-screen preview (no PDF is built). */
@@ -53,9 +56,10 @@ export const sketch = (el: unknown, env: Env, opts: RenderOptions = {}): P<Sketc
   then(prepare(el, env, opts), ({ ctx, meta, pages }) => ({ ...record(ctx, pages), meta }));
 
 /** Walk the elements and load every font and image the document uses. */
-const prepare = (el: unknown, env: Env, opts: RenderOptions): P<{ ctx: Ctx; meta: Meta; pages: Box[] }> => {
+const prepare = (el: unknown, env: Env, opts: RenderOptions): P<{ ctx: Ctx; meta: Meta; pages: Box[]; security: SecurityOptions }> => {
   const ctx = new Ctx();
   let meta: Meta = {};
+  let security: SecurityOptions = {};
   const pages: Box[] = [];
   const page = (t: string, p: Record<string, any>) => {
     if (t.toLowerCase() !== 'page') fail(`<Document> children must be <Page>, got <${t}>`);
@@ -66,7 +70,9 @@ const prepare = (el: unknown, env: Env, opts: RenderOptions): P<{ ctx: Ctx; meta
     el,
     (t, p) => {
       if (t.toLowerCase() === 'document') {
-        meta = p;
+        const { ownerPassword, userPassword, permissions, children, ...metadata } = p;
+        security = { ownerPassword, userPassword, permissions };
+        meta = metadata;
         walk(p.children, page, () => {});
       } else page(t, p);
     },
@@ -110,5 +116,5 @@ const prepare = (el: unknown, env: Env, opts: RenderOptions): P<{ ctx: Ctx; meta
     // a broken image should not cost the whole document (react-pdf skips it too)
     jobs.push(job instanceof Promise ? job.catch((e) => console.warn('featherpdf: image skipped:', (e as Error).message)) : job);
   }
-  return then(all(jobs), () => ({ ctx, meta, pages }));
+  return then(all(jobs), () => ({ ctx, meta, pages, security }));
 };

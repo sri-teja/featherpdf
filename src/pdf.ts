@@ -2,6 +2,7 @@
 // stream and the cross-reference table is a compressed xref stream (PDF 1.5),
 // so a typical page costs a few hundred bytes of structure instead of a few KB.
 
+import type { Protection } from './security.ts';
 import { all, concat, latin1, then, type P } from './util.ts';
 
 export type Deflate = (d: Uint8Array) => P<Uint8Array>;
@@ -28,7 +29,7 @@ export class Writer {
     return id;
   }
 
-  out(root: number, info: number, deflate: Deflate): P<Uint8Array> {
+  out(root: number, info: number, deflate: Deflate, protection?: Protection): P<Uint8Array> {
     const o = this.o;
     const n = o.length;
     let head = '';
@@ -46,22 +47,33 @@ export class Writer {
     const stm = n;
     streams.push([stm, { d: `/Type/ObjStm/N ${packed.length}/First ${head.length}`, b: latin1(head + body), z: true }]);
 
-    return then(all(streams.map(([, s]) => (s.z ? deflate(s.b) : s.b))), (zb) => {
+    // Strings in the object stream are protected by encrypting that stream once.
+    // The encryption dictionary and cross-reference stream must remain readable.
+    const encoded = streams.map(([, s]) => {
+      const data = s.z ? deflate(s.b) : s.b;
+      return protection ? then(data, bytes => protection.encrypt(bytes)) : data;
+    });
+    return then(all(encoded), (zb) => {
       const parts: Uint8Array[] = [];
       let off = 0;
       const add = (u: Uint8Array) => {
         parts.push(u);
         off += u.length;
       };
-      add(latin1('%PDF-1.5\n%\xe2\xe3\xcf\xd3\n'));
-      const offs = new Array<number>(n + 2).fill(0);
+      add(latin1((protection ? '%PDF-2.0' : '%PDF-1.5') + '\n%\xe2\xe3\xcf\xd3\n'));
+      const offs = new Array<number>(n + 3).fill(0);
       streams.forEach(([id, s], k) => {
         offs[id] = off;
         add(latin1(`${id} 0 obj\n<<${s.d}/Length ${zb[k].length}${s.z ? '/Filter/FlateDecode' : ''}>>stream\n`));
         add(zb[k]);
         add(latin1('\nendstream\nendobj\n'));
       });
-      const xref = n + 1;
+      const enc = n + 1;
+      if (protection) {
+        offs[enc] = off;
+        add(latin1(`${enc} 0 obj\n${protection.dictionary}\nendobj\n`));
+      }
+      const xref = protection ? enc + 1 : enc;
       const xoff = off;
       offs[xref] = xoff;
       const ow = width(Math.max(xoff, stm));
@@ -77,8 +89,10 @@ export class Writer {
       };
       for (const [id] of streams) row(id, 1, offs[id], 0);
       packed.forEach((id, k) => row(id, 2, stm, k));
+      if (protection) row(enc, 1, offs[enc], 0);
       row(xref, 1, xoff, 0);
-      const trailer = `/Root ${root} 0 R${info ? `/Info ${info} 0 R` : ''}`;
+      let trailer = `/Root ${root} 0 R${info ? `/Info ${info} 0 R` : ''}`;
+      if (protection) trailer += `/Encrypt ${enc} 0 R/ID[${protection.id}${protection.id}]`;
       return then(deflate(xr), (zx) => {
         add(latin1(`${xref} 0 obj\n<</Type/XRef/Size ${xref + 1}/W[1 ${ow} ${iw}]${trailer}/Length ${zx.length}/Filter/FlateDecode>>stream\n`));
         add(zx);

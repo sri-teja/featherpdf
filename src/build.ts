@@ -176,7 +176,7 @@ export class Ctx {
         if (k === 'text') this.runs(out, p.children, { ...s, ...flat(p.style, {}, this.pageWidth) }, href);
         else if (k === 'link') this.runs(out, p.children, { ...s, ...LINK, ...flat(p.style, {}, this.pageWidth) }, p.src ?? p.href);
       },
-      (str) => out.push(this.run(str, s, href)),
+      (str) => { if (str.length) out.push(this.run(str, s, href)); },
     );
   }
 

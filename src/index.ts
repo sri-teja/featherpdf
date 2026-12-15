@@ -61,6 +61,20 @@ const shrink: Shrink | undefined =
     : undefined;
 
 const env: Env = {
+  crypto: {
+    random: n => crypto.getRandomValues(new Uint8Array(n)),
+    async hash(bits, data) {
+      if (!crypto.subtle) return fail('PDF encryption requires HTTPS or localhost');
+      return new Uint8Array(await crypto.subtle.digest('SHA-' + bits, data as BufferSource));
+    },
+    async cbc(key, iv, data, pad) {
+      if (!crypto.subtle) return fail('PDF encryption requires HTTPS or localhost');
+      const k = await crypto.subtle.importKey('raw', key as BufferSource, 'AES-CBC', false, ['encrypt']);
+      const bytes = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CBC', iv: iv as BufferSource }, k, data as BufferSource));
+      // Web Crypto always adds a padding block to block-aligned inputs.
+      return pad ? bytes : bytes.subarray(0, data.length);
+    },
+  },
   deflate: (d) => pipe(d, new CompressionStream('deflate')),
   inflate: (d) => pipe(d, new DecompressionStream('deflate')),
   load,

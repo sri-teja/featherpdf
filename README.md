@@ -4,7 +4,7 @@ The lightest PDF generator for JavaScript. Write documents in JSX with the
 components you know from react-pdf, and get small files back, fast, in the
 browser and on Node.
 
-- **22 KB gzipped** in the browser (18 KB if you only use the built-in fonts).
+- **23 KB gzipped** in the browser (20 KB if you only use the built-in fonts).
   react-pdf is 464 KB.
 - **4-23x faster** than react-pdf, pdfmake and jsPDF on the same document,
   and about 1-5 ms when you render the same layout again.
@@ -105,6 +105,31 @@ import React from 'react';
 import { enableHooks } from 'featherpdf';
 enableHooks(React); // useMemo, useContext, useId… work; setState and effects do nothing in a PDF
 ```
+
+## PDF passwords and permissions
+
+Set `ownerPassword` on the document to encrypt the saved PDF with AES-256
+(Standard security handler revision 6). To require a password when opening
+the file, also supply a distinct `userPassword`. Without a user password
+anyone can read the document.
+
+```jsx
+<Document ownerPassword={ownerPassword}
+  permissions={{ printing: 'highResolution', copying: true, contentAccessibility: true }}>
+  <Page><Text>Invoice</Text></Page>
+</Document>
+```
+
+With protection enabled, omitted permissions default to denied. Printing
+accepts `'lowResolution'` or `'highResolution'`. The other flags are
+`modifying`, `copying`, `annotating`, `fillingForms`, `contentAccessibility`
+and `documentAssembly`. A permissions object requires an owner password.
+Passwords are normalized with NFKC and limited to 127 UTF-8 bytes.
+
+PDF readers decide whether to enforce permissions. The canvas preview uses
+the original document and these flags apply only to the PDF file. For a
+private owner password generate the PDF on the server. Browser encryption
+requires Web Crypto on HTTPS or localhost.
 
 ## Fonts
 
@@ -254,7 +279,7 @@ can compare them.
 | @react-pdf/renderer 4.9 | 1268 KB | 464 KB |
 | pdfmake 0.3 (without its usual 800 KB font file) | 869 KB | 321 KB |
 | jsPDF 4.2 + jspdf-autotable 5.0 | 834 KB | 256 KB |
-| **featherpdf** | **50 KB** | **22 KB** |
+| **featherpdf** | **53 KB** | **23 KB** |
 
 **Render time** (median)
 

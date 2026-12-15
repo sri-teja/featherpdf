@@ -46,7 +46,23 @@ interface Base {
   key?: string | number | null;
 }
 
-export interface DocumentProps {
+export interface Permissions {
+  printing?: boolean | 'lowResolution' | 'highResolution';
+  modifying?: boolean;
+  copying?: boolean;
+  annotating?: boolean;
+  fillingForms?: boolean;
+  contentAccessibility?: boolean;
+  documentAssembly?: boolean;
+}
+
+export interface SecurityOptions {
+  ownerPassword?: string;
+  userPassword?: string;
+  permissions?: Permissions;
+}
+
+export interface DocumentProps extends SecurityOptions {
   title?: string; author?: string; subject?: string; keywords?: string; creator?: string; producer?: string; language?: string;
   children?: any;
 }

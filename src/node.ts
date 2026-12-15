@@ -1,6 +1,7 @@
 // Node entry (Express, Fastify, plain http). Uses zlib synchronously: with
 // buffer or file inputs a whole render runs without yielding to the event loop.
 
+import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { deflateSync, inflateSync } from 'node:zlib';
@@ -55,6 +56,15 @@ const shrink: Shrink = (raw, jpg, w, h, q) =>
   );
 
 const env: Env = {
+  crypto: {
+    random: randomBytes,
+    hash: (bits, data) => createHash('sha' + bits).update(data).digest(),
+    cbc(key, iv, data, pad) {
+      const cipher = createCipheriv('aes-' + key.length * 8 + '-cbc', key, iv);
+      cipher.setAutoPadding(pad);
+      return Buffer.concat([cipher.update(data), cipher.final()]);
+    },
+  },
   deflate: (d) => u8(deflateSync(d)),
   inflate: (d) => u8(inflateSync(d)),
   load,

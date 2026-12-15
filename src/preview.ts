@@ -761,7 +761,7 @@ export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}
     (menu.firstChild as HTMLElement).focus();
   };
 
-  const viewerName = () => o.filename || st?.sk.meta?.title || '';
+  const viewerName = () => o.filename || st?.sk.meta?.title?.replace(/[/\\]+/g, '-') || '';
 
   // document properties
   const props = () => {
