@@ -5,15 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>featherpdf: JSX to PDF, 22 KB</title>
 <meta name="description" content="Write PDFs in JSX with react-pdf's components. 22 KB gzipped, no dependencies, browser and Node, small files.">
-<link rel="icon" href="feather.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css">
-<script src="app.js" defer></script>
+<!-- bump ?v= when style.css, app.js or feather.svg change: Pages lets browsers cache them for 10 minutes -->
+<link rel="icon" href="feather.svg?v=2" type="image/svg+xml">
+<link rel="stylesheet" href="style.css?v=2">
+<script src="app.js?v=2" defer></script>
 </head>
 <body>
 
 <header class="top">
   <div class="wrap bar">
-    <a class="brand" href="#"><img src="feather.svg" alt="" width="28" height="28">featherpdf</a>
+    <a class="brand" href="#"><img src="feather.svg?v=2" alt="" width="28" height="28">featherpdf</a>
     <nav>
       <a href="#example">Example</a>
       <a href="#numbers">Numbers</a>
@@ -268,7 +269,7 @@ const viewer = mountViewer(el, &lt;Report /&gt;,
 
 <footer class="foot">
   <div class="wrap bar">
-    <span class="brand small"><img src="feather.svg" alt="" width="20" height="20">featherpdf</span>
+    <span class="brand small"><img src="feather.svg?v=2" alt="" width="20" height="20">featherpdf</span>
     <span>MIT licence. The name and logo are not covered by the licence.</span>
     <a href="https://github.com/sri-teja/featherpdf">GitHub</a>
   </div>
