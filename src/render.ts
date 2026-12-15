@@ -126,7 +126,7 @@ export interface LinkArea { href: string; x: number; y: number; w: number; h: nu
 
 /** One page for the preview: PDF graphics operators, with text items in drawing order. */
 export interface SketchPage { W: number; H: number; ops: (string | TextItem)[]; links: LinkArea[] }
-export interface Sketch { pages: SketchPage[]; imgs: Map<string, Img>; gs: Map<string, number> }
+export interface Sketch { pages: SketchPage[]; imgs: Map<string, Img>; gs: Map<string, number>; meta?: Meta }
 
 class Canvas {
   s = '';

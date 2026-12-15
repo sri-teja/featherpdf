@@ -305,177 +305,429 @@ export interface ViewerOptions extends RenderOptions {
   toolbar?: boolean;
 }
 
+export type FitMode = 'width' | 'page';
+
 export interface Viewer {
   /** show another document (or the same one, changed) */
   update(doc: unknown): void;
   zoomIn(): void;
   zoomOut(): void;
-  /** zoom so the widest page fills the width */
-  fit(): void;
+  /** zoom so the widest page fills the width, or so whole pages fit */
+  fit(mode?: FitMode): void;
+  /** scroll to a page, counted from 1 */
+  goTo(page: number): void;
+  /** turn the pages a quarter turn clockwise (1) or counterclockwise (-1) */
+  rotate(dir?: 1 | -1): void;
+  /** show pages side by side in pairs */
+  twoPage(on: boolean): void;
   print(): Promise<void>;
   download(): Promise<void>;
   destroy(): void;
 }
 
 const ICON: Record<string, string> = {
+  side: '<path d="M4 6h16M4 12h16M4 18h16"/>',
   out: '<path d="M5 12h14"/>',
   in: '<path d="M5 12h14M12 5v14"/>',
-  fit: '<path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4"/>',
+  width: '<path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4"/>',
+  page: '<rect x="6" y="3" width="12" height="18" rx="1.5"/><path d="M9 10l3-3 3 3M9 14l3 3 3-3"/>',
+  rot: '<path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/>',
   down: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   print: '<path d="M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2"/><path d="M7 14h10v6H7z"/>',
+  more: '<circle cx="12" cy="5" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="19" r="1.2"/>',
 };
 const STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 const PX = 96 / 72; // 100% = the page's real size on screen
+const GAP = 12;
 
 const BAR_STYLE =
-  '.fpdf-bar{display:flex;align-items:center;gap:2px;height:40px;padding:0 8px;flex:none;background:#fff;border-bottom:1px solid #ddd;color:#333;font:13px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums;user-select:none;-webkit-user-select:none}' +
-  '.fpdf-bar button{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:6px;background:none;color:inherit;cursor:pointer}' +
-  '.fpdf-bar button:hover{background:#f0f0f0}.fpdf-bar button:disabled{opacity:.4;cursor:default;background:none}' +
-  '.fpdf-bar button:focus-visible{outline:2px solid #2563eb;outline-offset:-2px}' +
-  '.fpdf-bar svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}' +
-  '.fpdf-bar .z{min-width:46px;text-align:center}.fpdf-bar .sp{flex:1}.fpdf-bar .sep{width:1px;height:20px;background:#ddd;margin:0 6px}';
+  '.fpdf-v{position:relative;display:flex;flex-direction:column;overflow:hidden;font:13px/1.2 system-ui,sans-serif;color:#333}' +
+  '.fpdf-bar{position:relative;display:flex;align-items:center;gap:2px;height:40px;padding:0 6px;flex:none;background:#fff;border-bottom:1px solid #ddd;font-variant-numeric:tabular-nums;user-select:none;-webkit-user-select:none}' +
+  '.fpdf-v button{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:6px;background:none;color:inherit;cursor:pointer;flex:none;font:inherit}' +
+  '.fpdf-v button:hover{background:#f0f0f0}.fpdf-v button:disabled{opacity:.4;cursor:default;background:none}' +
+  '.fpdf-v button:focus-visible,.fpdf-v input:focus-visible{outline:2px solid #2563eb;outline-offset:-2px}' +
+  '.fpdf-v svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}' +
+  '.fpdf-bar .z{min-width:44px;text-align:center}.fpdf-bar .sp{flex:1;min-width:4px}.fpdf-bar .sep{width:1px;height:20px;background:#ddd;margin:0 6px;flex:none}' +
+  '.fpdf-bar .name{margin-left:4px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}' +
+  '.fpdf-bar .pg{display:flex;align-items:center;gap:4px;flex:none}' +
+  '.fpdf-bar input{width:3ch;box-sizing:content-box;height:22px;padding:0 4px;border:1px solid #ccc;border-radius:4px;text-align:center;font:inherit;color:inherit;background:#fff}' +
+  '.fpdf-narrow .wide{display:none!important}' +
+  '.fpdf-body{position:relative;display:flex;flex:1;min-height:0}' +
+  '.fpdf-scroll{position:relative;flex:1;min-width:0;overflow:auto;scrollbar-gutter:stable;outline:none;background:#e8e8e8}' +
+  '.fpdf-sheet{width:max-content;min-width:100%;padding:12px;box-sizing:border-box}' +
+  '.fpdf-row{display:flex;justify-content:center;gap:12px;margin-bottom:12px}' +
+  '.fpdf-pg{position:relative;flex:none;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2)}.fpdf-sheet>.fpdf-pg{margin:0 auto 12px}' +
+  '.fpdf-pg>div{position:absolute;left:0;top:0;transform-origin:0 0}' +
+  '.fpdf-side{flex:none;width:0;overflow:auto;background:#f7f7f7;border-right:1px solid #ddd;visibility:hidden}' +
+  '.fpdf-side.open{width:152px;visibility:visible}' +
+  '.fpdf-narrow .fpdf-side.open{position:absolute;z-index:3;top:0;bottom:0;left:0;box-shadow:2px 0 8px rgba(0,0,0,.2)}' +
+  '.fpdf-side button{display:block;width:auto;height:auto;margin:12px auto;padding:4px;text-align:center}' +
+  '.fpdf-side .fpdf-pg{margin:0 auto 4px;pointer-events:none}.fpdf-side .on .fpdf-pg{outline:3px solid #2563eb}' +
+  '.fpdf-menu{position:absolute;z-index:4;top:38px;right:6px;min-width:220px;padding:4px 0;background:#fff;border:1px solid #ddd;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.15)}' +
+  '.fpdf-menu button{display:flex;width:100%;height:34px;padding:0 14px;gap:10px;justify-content:flex-start;align-items:center;border-radius:0;text-align:left;white-space:nowrap}' +
+  '.fpdf-menu .ck{width:16px;text-align:center}' +
+  '.fpdf-dlg{position:absolute;z-index:5;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.35)}' +
+  '.fpdf-dlg>div{width:min(420px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;box-sizing:border-box;padding:20px;background:#fff;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.25)}' +
+  '.fpdf-dlg h2{margin:0 0 12px;font-size:16px;font-weight:600}.fpdf-dlg table{width:100%;border-collapse:collapse}' +
+  '.fpdf-dlg th{padding:5px 12px 5px 0;color:#666;font-weight:400;text-align:left;vertical-align:top;white-space:nowrap}.fpdf-dlg td{padding:5px 0;word-break:break-word}' +
+  '.fpdf-dlg .ok{width:auto;height:32px;margin:16px 0 0 auto;padding:0 16px;background:#f0f0f0}';
+
+const el_ = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+};
+const svg = (k: string) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
+
+/** A page turned by `rot` degrees: a box with the turned size holding the page. */
+const turned = (inner: HTMLElement, w: number, h: number, rot: number) => {
+  const box = el_('div', 'fpdf-pg');
+  const side = rot % 180 !== 0;
+  box.style.width = (side ? h : w) + 'px';
+  box.style.height = (side ? w : h) + 'px';
+  if (rot) inner.style.transform = rot === 90 ? `translate(${h}px,0) rotate(90deg)` : rot === 180 ? `translate(${w}px,${h}px) rotate(180deg)` : `translate(0,${w}px) rotate(270deg)`;
+  box.append(inner);
+  return box;
+};
+
+const fmt = (n: number) => (Math.round(n * 100) / 100).toString();
 
 /**
  * A complete viewer in `el`: pages drawn by featherpdf with selectable text,
- * and a toolbar with page number, zoom, fit to width, download and print.
- * Ctrl/Cmd + wheel, trackpad pinch and Ctrl/Cmd +, -, 0 zoom too.
+ * and a toolbar like a browser's PDF viewer: thumbnails, file name, page
+ * number to jump to, zoom, fit to width or page, rotate, download, print and
+ * a menu with two-page view and document properties. Ctrl/Cmd + wheel,
+ * trackpad pinch and Ctrl/Cmd +, -, 0 zoom too.
  */
 export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}): Viewer => {
   style();
   if (!document.getElementById('fpdf-bar-style')) {
-    const st = document.createElement('style');
+    const st = el_('style');
     st.id = 'fpdf-bar-style';
     st.textContent = BAR_STYLE;
     document.head.appendChild(st);
   }
   const g = document.createElement('canvas').getContext('2d')!;
-  const btn = (k: string, label: string, on: () => void) => {
-    const b = document.createElement('button');
+  const btn = (k: string, label: string, on: () => void, cls = '') => {
+    const b = el_('button', cls);
     b.type = 'button';
-    b.title = b.ariaLabel = label;
-    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.innerHTML = svg(k);
     b.onclick = on;
     return b;
   };
-  const div = (cls: string) => Object.assign(document.createElement('div'), { className: cls });
 
-  el.style.display = 'flex';
-  el.style.flexDirection = 'column';
-  el.style.overflow = 'hidden';
-  const scroller = div('fpdf-scroll');
+  el.classList.add('fpdf-v');
+  const body = el_('div', 'fpdf-body');
+  const side = el_('div', 'fpdf-side');
+  side.setAttribute('aria-label', 'Thumbnails');
+  const scroller = el_('div', 'fpdf-scroll');
   scroller.tabIndex = 0;
-  scroller.style.cssText = 'position:relative;flex:1;min-height:0;overflow:auto;outline:none;background:#e8e8e8';
-  const sheet = div('fpdf-sheet');
-  sheet.style.cssText = 'width:max-content;min-width:100%;padding:12px;box-sizing:border-box';
+  const sheet = el_('div', 'fpdf-sheet');
   scroller.append(sheet);
+  body.append(side, scroller);
 
-  const pageNo = div('n');
-  const zoom = div('z');
+  // toolbar
+  const name = el_('div', 'name wide');
+  const pgIn = el_('input');
+  pgIn.inputMode = 'numeric';
+  pgIn.setAttribute('aria-label', 'Page number');
+  const pgN = el_('span');
+  const pg = el_('div', 'pg');
+  pg.append(pgIn, pgN);
+  const zoom = el_('div', 'z');
   const outB = btn('out', 'Zoom out', () => step(-1));
   const inB = btn('in', 'Zoom in', () => step(1));
+  const fitB = btn('page', 'Fit to page', () => v.fit(mode === 'width' ? 'page' : 'width'));
+  const sideB = btn('side', 'Thumbnails', () => toggleSide());
   const downB = btn('down', 'Download', () => void v.download());
   const printB = btn('print', 'Print', () => void v.print());
-  if (o.toolbar !== false) {
-    const bar = div('fpdf-bar');
-    bar.setAttribute('role', 'toolbar');
-    bar.append(pageNo, div('sp'), outB, zoom, inB, btn('fit', 'Fit to width', () => v.fit()), div('sp'), downB, printB);
-    el.replaceChildren(bar, scroller);
-  } else el.replaceChildren(scroller);
+  const moreB = btn('more', 'More actions', () => (menu ? closeMenu() : openMenu()));
+  moreB.setAttribute('aria-haspopup', 'menu');
+  const bar = el_('div', 'fpdf-bar');
+  bar.setAttribute('role', 'toolbar');
+  const rotB = btn('rot', 'Rotate counterclockwise', () => v.rotate(-1), 'wide');
+  rotB.firstElementChild!.setAttribute('style', 'transform:scaleX(-1)');
+  bar.append(sideB, name, el_('div', 'sp'), pg, el_('div', 'sep wide'), outB, zoom, inB, el_('div', 'sep wide'), fitB, rotB, el_('div', 'sp'), downB, printB, moreB);
+  el.replaceChildren(...(o.toolbar === false ? [body] : [bar, body]));
 
   let cur = doc;
   let st: State | undefined;
   let scale = 0; // CSS px per point
-  let fitting = true;
+  let mode: FitMode | null = 'width';
+  let rot = 0;
+  let two = false;
   let run = 0;
-  let pages: HTMLDivElement[] = [];
+  let boxes: HTMLElement[] = [];
+  let at = 0; // current page index
 
-  const fitScale = () => {
-    const w = Math.max(...st!.sk.pages.map((p) => p.W));
-    return Math.max(0.1, (scroller.clientWidth - 24) / w);
+  const dims = (p: SketchPage) => (rot % 180 ? [p.H, p.W] : [p.W, p.H]);
+  const fitScale = (m: FitMode) => {
+    const n = two ? 2 : 1;
+    const w = Math.max(...st!.sk.pages.map((p) => dims(p)[0])) * n;
+    const h = Math.max(...st!.sk.pages.map((p) => dims(p)[1]));
+    const sw = (scroller.clientWidth - 2 * GAP - GAP * (n - 1)) / w;
+    return Math.max(0.05, m === 'page' ? Math.min(sw, (scroller.clientHeight - 2 * GAP) / h) : sw);
   };
-  const show = (next: number) => {
+  const box = (p: SketchPage, sc: number, ratio?: number) => turned(pageDiv(st!, p, p.W * sc, g, ratio), p.W * sc, p.H * sc, rot);
+
+  const show = (next: number, keep: 'view' | 'page' = 'view') => {
     if (!st) return;
-    // keep the point at the middle of the view where it is
+    const was = boxes.length;
     const fx = (scroller.scrollLeft + scroller.clientWidth / 2) / (scroller.scrollWidth || 1);
     const fy = (scroller.scrollTop + scroller.clientHeight / 2) / (scroller.scrollHeight || 1);
-    const was = pages.length;
     scale = next;
-    pages = st.sk.pages.map((p) => {
-      const d = pageDiv(st!, p, p.W * scale, g);
-      d.style.cssText += ';margin:0 auto 12px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2)';
-      return d;
-    });
-    sheet.replaceChildren(...pages);
-    if (was) {
+    boxes = st.sk.pages.map((p) => box(p, scale));
+    if (two) {
+      const rows: HTMLElement[] = [];
+      for (let i = 0; i < boxes.length; i += 2) {
+        const r = el_('div', 'fpdf-row');
+        r.append(...boxes.slice(i, i + 2));
+        rows.push(r);
+      }
+      sheet.replaceChildren(...rows);
+    } else sheet.replaceChildren(...boxes);
+    if (keep === 'page') goTo(at);
+    else if (was) {
       scroller.scrollLeft = fx * scroller.scrollWidth - scroller.clientWidth / 2;
       scroller.scrollTop = fy * scroller.scrollHeight - scroller.clientHeight / 2;
     }
-    const pct = Math.round((scale / PX) * 100);
-    zoom.textContent = pct + '%';
+    zoom.textContent = Math.round((scale / PX) * 100) + '%';
     outB.disabled = scale / PX <= STEPS[0] + 1e-3;
     inB.disabled = scale / PX >= STEPS[STEPS.length - 1] - 1e-3;
+    // the button offers the other fit
+    const nextFit = mode === 'width' ? 'page' : 'width';
+    fitB.innerHTML = svg(nextFit);
+    fitB.title = nextFit === 'page' ? 'Fit to page' : 'Fit to width';
+    fitB.setAttribute('aria-label', fitB.title);
     onScroll();
   };
   const step = (dir: number) => {
     if (!st) return;
     const z = scale / PX;
     const next = dir > 0 ? STEPS.find((s) => s > z + 1e-3) : [...STEPS].reverse().find((s) => s < z - 1e-3);
-    if (next) (fitting = false), show(next * PX);
+    if (next) (mode = null), show(next * PX);
+  };
+  const goTo = (i: number) => {
+    if (!boxes.length) return;
+    at = Math.max(0, Math.min(boxes.length - 1, i));
+    scroller.scrollTop = boxes[at].offsetTop - GAP;
+    mark();
+  };
+  const mark = () => {
+    if (document.activeElement !== pgIn) pgIn.value = boxes.length ? String(at + 1) : '';
+    pgIn.style.width = String(boxes.length).length + 1 + 'ch';
+    pgN.textContent = '/ ' + boxes.length;
+    side.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', i === at));
   };
   const onScroll = () => {
-    if (!pages.length) return (pageNo.textContent = '');
+    if (!boxes.length) return mark();
     const y = scroller.scrollTop + scroller.clientHeight / 3;
     let i = 0;
-    while (i < pages.length - 1 && pages[i].offsetTop + pages[i].offsetHeight < y) i++;
-    pageNo.textContent = `${i + 1} / ${pages.length}`;
+    while (i < boxes.length - 1 && boxes[i].offsetTop + boxes[i].offsetHeight < y) i++;
+    // at the very bottom, the last page is the current one
+    if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2) i = boxes.length - (two && boxes.length % 2 === 0 ? 2 : 1);
+    if (i !== at) {
+      at = i;
+      side.querySelector('.on')?.scrollIntoView?.({ block: 'nearest' });
+    }
+    mark();
   };
   scroller.addEventListener('scroll', onScroll, { passive: true });
+
+  const jump = () => {
+    const n = parseInt(pgIn.value, 10);
+    if (n === n) goTo(n - 1);
+    pgIn.value = boxes.length ? String(at + 1) : ''; // show the page actually shown
+  };
+  pgIn.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') jump(), pgIn.select();
+    else if (e.key === 'Escape') (pgIn.value = String(at + 1)), pgIn.blur();
+  });
+  pgIn.addEventListener('change', jump);
+  pgIn.addEventListener('focus', () => pgIn.select());
+  pgIn.addEventListener('blur', mark);
+
+  // thumbnails
+  let thumbsFor: unknown;
+  let thumbsRot = 0;
+  const thumbs = () => {
+    if (!st || !side.classList.contains('open') || (thumbsFor === st && thumbsRot === rot)) return;
+    thumbsFor = st;
+    thumbsRot = rot;
+    side.replaceChildren(
+      ...st.sk.pages.map((p, i) => {
+        const b = el_('button');
+        b.type = 'button';
+        b.setAttribute('aria-label', 'Page ' + (i + 1));
+        const s = 112 / Math.max(...dims(p));
+        const c = canvas(p, p.W * s, (typeof devicePixelRatio === 'number' ? devicePixelRatio : 1), st!.sk, st!.fonts, st!.bms);
+        c.style.display = 'block';
+        const d = el_('div');
+        d.append(c);
+        b.append(turned(d, p.W * s, p.H * s, rot), el_('div', '', String(i + 1)));
+        b.onclick = () => {
+          goTo(i);
+          if (el.classList.contains('fpdf-narrow')) toggleSide(false);
+        };
+        return b;
+      }),
+    );
+    mark();
+  };
+  const toggleSide = (open = !side.classList.contains('open')) => {
+    side.classList.toggle('open', open);
+    sideB.setAttribute('aria-pressed', String(open));
+    thumbs();
+  };
+
+  // menu
+  let menu: HTMLElement | null = null;
+  const outside = (e: Event) => {
+    if (menu && !menu.contains(e.target as Node) && !moreB.contains(e.target as Node)) closeMenu();
+  };
+  const closeMenu = () => {
+    menu?.remove();
+    menu = null;
+    moreB.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', outside, true);
+  };
+  const openMenu = () => {
+    menu = el_('div', 'fpdf-menu');
+    menu.setAttribute('role', 'menu');
+    const item = (label: string, on: () => void, checked?: boolean) => {
+      const b = el_('button');
+      b.type = 'button';
+      b.setAttribute('role', checked === undefined ? 'menuitem' : 'menuitemcheckbox');
+      if (checked !== undefined) b.setAttribute('aria-checked', String(checked));
+      b.append(el_('span', 'ck', checked ? '✓' : ''), el_('span', '', label));
+      b.onclick = () => (closeMenu(), on());
+      return b;
+    };
+    menu.append(
+      item('Rotate clockwise', () => v.rotate(1)),
+      item('Rotate counterclockwise', () => v.rotate(-1)),
+      item('Two-page view', () => v.twoPage(!two), two),
+      item('Document properties…', props),
+    );
+    bar.append(menu);
+    moreB.setAttribute('aria-expanded', 'true');
+    document.addEventListener('pointerdown', outside, true);
+    (menu.firstChild as HTMLElement).focus();
+  };
+
+  // document properties
+  const props = () => {
+    if (!st) return;
+    const m = st.sk.meta || {};
+    const p = st.sk.pages[0];
+    const mm = (pt: number) => Math.round((pt / 72) * 25.4);
+    const inch = (pt: number) => fmt(pt / 72);
+    const rows: [string, string | undefined][] = [
+      ['File name', o.filename],
+      ['Title', m.title],
+      ['Author', m.author],
+      ['Subject', m.subject],
+      ['Keywords', m.keywords],
+      ['Creator', m.creator],
+      ['Producer', m.producer || 'featherpdf'],
+      ['Language', m.language],
+      ['Pages', String(st.sk.pages.length)],
+      ['Page size', `${mm(p.W)} × ${mm(p.H)} mm (${inch(p.W)} × ${inch(p.H)} in)`],
+    ];
+    const dlg = el_('div', 'fpdf-dlg');
+    const card = el_('div');
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    card.setAttribute('aria-label', 'Document properties');
+    const t = el_('table');
+    for (const [k, val] of rows) {
+      const tr = el_('tr');
+      tr.append(el_('th', '', k), el_('td', '', val || '–'));
+      t.append(tr);
+    }
+    const ok = el_('button', 'ok', 'Close');
+    ok.type = 'button';
+    const close = () => (dlg.remove(), moreB.focus());
+    ok.onclick = close;
+    dlg.onclick = (e) => e.target === dlg && close();
+    dlg.onkeydown = (e) => e.key === 'Escape' && close();
+    card.append(el_('h2', '', 'Document properties'), t, ok);
+    dlg.append(card);
+    el.append(dlg);
+    ok.focus();
+  };
 
   // Ctrl/Cmd + wheel and trackpad pinch (which browsers send as ctrl + wheel)
   let acc = 0;
   let raf = 0;
-  const wheel = (e: WheelEvent) => {
-    if (!e.ctrlKey && !e.metaKey) return;
-    e.preventDefault();
-    if (!st) return;
-    acc += e.deltaY;
-    if (!raf)
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        const z = Math.min(STEPS[STEPS.length - 1], Math.max(STEPS[0], (scale / PX) * Math.exp(-acc / 400)));
-        acc = 0;
-        fitting = false;
-        show(z * PX);
-      });
-  };
-  scroller.addEventListener('wheel', wheel, { passive: false });
+  scroller.addEventListener(
+    'wheel',
+    (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      if (!st) return;
+      acc += e.deltaY;
+      if (!raf)
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          const z = Math.min(STEPS[STEPS.length - 1], Math.max(STEPS[0], (scale / PX) * Math.exp(-acc / 400)));
+          acc = 0;
+          mode = null;
+          show(z * PX);
+        });
+    },
+    { passive: false },
+  );
   const key = (e: KeyboardEvent) => {
-    if (!(e.ctrlKey || e.metaKey)) return;
+    if (e.key === 'Escape' && menu) return closeMenu(), moreB.focus();
+    if (!(e.ctrlKey || e.metaKey) || e.target === pgIn) return;
     if (e.key === '=' || e.key === '+') step(1);
     else if (e.key === '-') step(-1);
-    else if (e.key === '0') v.fit();
+    else if (e.key === '0') v.fit('width');
+    else if (e.key === '\\') v.fit(mode === 'width' ? 'page' : 'width');
     else return;
     e.preventDefault();
   };
   el.addEventListener('keydown', key);
 
   let lastW = 0;
-  const ro = typeof ResizeObserver === 'function'
-    ? new ResizeObserver(() => {
-        const w = scroller.clientWidth;
-        if (fitting && st && Math.abs(w - lastW) > 1) (lastW = w), show(fitScale());
-      })
-    : null;
+  let lastH = 0;
+  const ro =
+    typeof ResizeObserver === 'function'
+      ? new ResizeObserver(() => {
+          el.classList.toggle('fpdf-narrow', el.clientWidth < 600);
+          const w = scroller.clientWidth;
+          const h = scroller.clientHeight;
+          const moved = Math.abs(w - lastW) > 1 || (mode === 'page' && Math.abs(h - lastH) > 1);
+          lastW = w;
+          lastH = h;
+          if (mode && st && moved) show(fitScale(mode));
+        })
+      : null;
+  ro?.observe(el);
   ro?.observe(scroller);
 
   const load = (d: unknown) => {
     const n = ++run;
-    prepare(d, o).then((s) => {
-      if (n !== run) return;
-      st = s;
-      lastW = scroller.clientWidth;
-      show(fitting ? fitScale() : scale);
-    }, (e) => console.error(e));
+    prepare(d, o).then(
+      (s) => {
+        if (n !== run) return;
+        const first = !st;
+        st = s;
+        name.textContent = o.filename || s.sk.meta?.title || '';
+        name.title = name.textContent;
+        lastW = scroller.clientWidth;
+        lastH = scroller.clientHeight;
+        if (first) at = 0;
+        thumbsFor = undefined;
+        show(mode ? fitScale(mode) : scale);
+        thumbs();
+      },
+      (e) => console.error(e),
+    );
   };
 
   const busy = (b: HTMLButtonElement, p: Promise<void>) => {
@@ -486,16 +738,29 @@ export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}
     update: (d) => load((cur = d)),
     zoomIn: () => step(1),
     zoomOut: () => step(-1),
-    fit: () => {
-      fitting = true;
-      if (st) show(fitScale());
+    fit: (m = 'width') => {
+      mode = m;
+      if (st) show(fitScale(m), 'page');
+    },
+    goTo: (n) => goTo(n - 1),
+    rotate: (dir = 1) => {
+      rot = (rot + (dir > 0 ? 90 : 270)) % 360;
+      if (!st) return;
+      thumbs();
+      show(mode ? fitScale(mode) : scale, 'page');
+    },
+    twoPage: (on) => {
+      two = on;
+      if (st) show(mode ? fitScale(mode) : scale, 'page');
     },
     print: () => busy(printB, st ? printState(st) : prepare(cur, o).then(printState)),
     download: () => busy(downB, download(cur as any, o.filename)),
     destroy: () => {
       run++;
       ro?.disconnect();
+      closeMenu();
       el.removeEventListener('keydown', key);
+      el.classList.remove('fpdf-v', 'fpdf-narrow');
       el.replaceChildren();
     },
   };

@@ -50,7 +50,7 @@ export const render = (el: unknown, env: Env, opts: RenderOptions = {}): P<Uint8
 
 /** Pages laid out and recorded as drawing steps, for an on-screen preview (no PDF is built). */
 export const sketch = (el: unknown, env: Env, opts: RenderOptions = {}): P<Sketch> =>
-  then(prepare(el, env, opts), ({ ctx, pages }) => record(ctx, pages));
+  then(prepare(el, env, opts), ({ ctx, meta, pages }) => ({ ...record(ctx, pages), meta }));
 
 /** Walk the elements and load every font and image the document uses. */
 const prepare = (el: unknown, env: Env, opts: RenderOptions): P<{ ctx: Ctx; meta: Meta; pages: Box[] }> => {

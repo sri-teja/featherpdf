@@ -193,20 +193,29 @@ import { PDFViewer } from 'featherpdf/react';
 <PDFViewer mode="canvas" filename="order.pdf">…</PDFViewer> // always draw it ourselves ('native': always the browser's)
 ```
 
-The canvas view has its own toolbar: page number, zoom in and out, fit to
-width, download and print. Ctrl/⌘ + scroll, trackpad pinch and Ctrl/⌘ `+` `-`
-`0` zoom too. Print works on phones as well: the pages are drawn at print
-resolution and only they are printed. `showToolbar={false}` hides it.
+The canvas view has its own toolbar, like a browser's PDF viewer:
+
+- thumbnails sidebar and the file name
+- page number: type one and press Enter to jump there
+- zoom in and out, and one button that switches between fit to width and
+  fit to page
+- rotate, download and print
+- a ⋮ menu with rotate both ways, two-page view and document properties
+
+Ctrl/⌘ + scroll, trackpad pinch and Ctrl/⌘ `+` `-` `0` zoom too; Ctrl/⌘ `\`
+switches the fit. Print works on phones as well: the pages are drawn at print
+resolution and only they are printed. `showToolbar={false}` hides the toolbar.
 
 Over each page sits an invisible text layer, placed word by word where the
 canvas drew it. Text can be selected and copied, the browser's find works,
 screen readers can read it, and links are clickable.
 
-The preview code (4.6 KB gzipped) loads only when it's used. Without React,
+The preview code (7 KB gzipped) loads only when it's used. Without React,
 `featherpdf/preview` has:
 
 - `mountViewer(el, doc, { filename })`: the whole viewer with its toolbar
-  inside `el`; returns `{ update, zoomIn, zoomOut, fit, print, download, destroy }`.
+  inside `el`; returns `{ update, zoomIn, zoomOut, fit, goTo, rotate, twoPage,
+  print, download, destroy }`.
 - `printDoc(doc)`: print without showing anything.
 - `toPages(doc, { width })`: a `<div>` per page with the text layer.
 - `toCanvases(doc, { width })`: bare canvases.

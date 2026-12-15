@@ -19,7 +19,7 @@ const rows = Array.from({ length: 34 }, (_, i) =>
   h(View, { key: i, style: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: '#e6e4de', paddingVertical: 5 } },
     h(Text, { style: { flex: 1 } }, `Product line ${i + 1}: hand-finished oak shelf`),
     h(Text, { style: { width: 80, textAlign: 'right', fontFamily: ['Helvetica', 'Rupee'] } }, `₹${(12.5 + i * 3.25).toFixed(2)}`)));
-const doc = h(Document, { title: 'Preview check' },
+const doc = h(Document, { title: 'Preview check', author: 'featherpdf tests', subject: 'Viewer check' },
   h(Page, { style: { padding: 40, fontSize: 10 } },
     h(View, { style: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 } },
       h(Image, { src: 'fixtures/logo.png', style: { width: 120, height: 40 } }),
@@ -39,7 +39,7 @@ const doc = h(Document, { title: 'Preview check' },
 const only = new URLSearchParams(location.search).get('only');
 const App = () =>
   only
-    ? h(PDFViewer, { mode: only, style: { width: '100%', height: '96vh', border: 0 } }, doc)
+    ? h(PDFViewer, { mode: only, filename: 'order-summary.pdf', style: { width: '100%', height: '96vh', border: 0 } }, doc)
     : h('div', { style: { display: 'flex', gap: 16, height: '92vh' } },
     h('div', { style: { flex: 1, display: 'flex', flexDirection: 'column' } }, h('b', null, 'canvas'), h(PDFViewer, { mode: 'canvas', style: { flex: 1 } }, doc)),
     h('div', { style: { flex: 1, display: 'flex', flexDirection: 'column' } }, h('b', null, 'native'), h(PDFViewer, { mode: 'native', style: { flex: 1, border: 0 } }, doc)));

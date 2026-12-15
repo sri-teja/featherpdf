@@ -24,21 +24,31 @@ export interface ViewerOptions extends RenderOptions {
   toolbar?: boolean;
 }
 
+export type FitMode = 'width' | 'page';
+
 export interface Viewer {
   /** show another document (or the same one, changed) */
   update(doc: unknown): void;
   zoomIn(): void;
   zoomOut(): void;
-  /** zoom so the widest page fills the width */
-  fit(): void;
+  /** zoom so the widest page fills the width ('width', default), or so whole pages fit ('page') */
+  fit(mode?: FitMode): void;
+  /** scroll to a page, counted from 1 */
+  goTo(page: number): void;
+  /** turn the pages a quarter turn clockwise (1, default) or counterclockwise (-1) */
+  rotate(dir?: 1 | -1): void;
+  /** show pages side by side in pairs */
+  twoPage(on: boolean): void;
   print(): Promise<void>;
   download(): Promise<void>;
   destroy(): void;
 }
 
 /**
- * A complete viewer in `el`: pages with selectable text, and a toolbar with
- * page number, zoom, fit to width, download and print. Ctrl/Cmd + wheel,
- * trackpad pinch and Ctrl/Cmd +, -, 0 zoom too.
+ * A complete viewer in `el`: pages with selectable text, and a toolbar like a
+ * browser's PDF viewer: thumbnails, file name, page number to jump to, zoom,
+ * fit to width or page, rotate, download, print, and a menu with two-page view
+ * and document properties. Ctrl/Cmd + wheel, trackpad pinch and Ctrl/Cmd +, -,
+ * 0 zoom too; Ctrl/Cmd + \ switches the fit.
  */
 export function mountViewer(el: HTMLElement, doc: unknown, o?: ViewerOptions): Viewer;
