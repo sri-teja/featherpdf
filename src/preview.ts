@@ -5,7 +5,7 @@
 // positions. Works where browsers can't show PDFs inline (phones).
 // A separate entry, loaded only when a preview is drawn.
 
-import { _sketch, download, toBlob, type RenderOptions } from './index.ts';
+import { _sketch, download, safeFilename, toBlob, type RenderOptions } from './index.ts';
 import type { Face } from './face.ts';
 import type { Img } from './image.ts';
 import type { Sketch, SketchPage, TextItem } from './render.ts';
@@ -761,6 +761,8 @@ export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}
     (menu.firstChild as HTMLElement).focus();
   };
 
+  const viewerName = () => o.filename || st?.sk.meta?.title || '';
+
   // document properties
   const props = () => {
     if (!st) return;
@@ -769,7 +771,7 @@ export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}
     const mm = (pt: number) => Math.round((pt / 72) * 25.4);
     const inch = (pt: number) => fmt(pt / 72);
     const rows: [string, string | undefined][] = [
-      ['File name', o.filename],
+      ['File name', safeFilename(viewerName())],
       ['File size', 'Calculating…'],
       ['Title', m.title],
       ['Author', m.author],
@@ -870,7 +872,7 @@ export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}
         if (n !== run) return;
         const first = !st;
         st = s;
-        name.textContent = o.filename || s.sk.meta?.title || '';
+        name.textContent = viewerName();
         name.title = name.textContent;
         lastW = scroller.clientWidth;
         lastH = scroller.clientHeight;
@@ -907,7 +909,7 @@ export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}
       if (st) show(mode ? fitScale(mode) : scale, 'page');
     },
     print: () => busy(printB, st ? printState(st) : prepare(cur, o).then(printState)),
-    download: () => busy(downB, download(cur as any, o.filename)),
+    download: () => busy(downB, download(cur as any, viewerName())),
     destroy: () => {
       run++;
       ro?.disconnect();
