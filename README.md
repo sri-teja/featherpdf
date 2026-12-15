@@ -193,11 +193,13 @@ import { PDFViewer } from 'featherpdf/react';
 <PDFViewer mode="canvas">…</PDFViewer> // always draw it ourselves ('native' for always the browser's)
 ```
 
-The canvas code (1.3 KB) loads only when it's used. Text in the canvas
-preview can't be selected, and links aren't clickable; offer the real PDF
-with `PDFDownloadLink` or `download()` for that. Without React,
-`toCanvases(doc, { width })` from `featherpdf/preview` returns one canvas
-per page.
+Over each page sits an invisible text layer, placed word by word where the
+canvas drew it. Text can be selected and copied, the browser's find works,
+screen readers can read it, and links are clickable.
+
+The preview code loads only when it's used. Without React, `featherpdf/preview`
+has `toPages(doc, { width })`, which returns a `<div>` per page with the text
+layer, and `toCanvases(doc, { width })`, which returns bare canvases.
 
 ## What makes the files small
 

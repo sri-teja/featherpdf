@@ -5,7 +5,7 @@
 // 3. Serve the repo folder and open bench/viewer.html (?only=canvas|native|auto for one viewer).
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { Document, enableShaping, Font, Image, Page, Text, toBlob, View } from '../src/index.ts';
+import { Document, enableShaping, Font, Image, Link, Page, Text, toBlob, View } from '../src/index.ts';
 import { toCanvases } from '../src/preview.ts';
 import { PDFViewer } from '../src/react.ts';
 import { rupee } from '../src/rupee.ts';
@@ -27,7 +27,8 @@ const doc = h(Document, { title: 'Preview check' },
     h(View, { style: { backgroundColor: '#f5f4f0', borderRadius: 8, padding: 10, marginBottom: 12, opacity: 0.9 } },
       h(Text, { style: { fontFamily: 'Uni', fontSize: 12 } }, 'ग्राहक: शुक्रिया, कृपया भुगतान करें'),
       h(Text, { style: { fontFamily: ['Uni', 'Helvetica'], fontSize: 12, marginTop: 4 } }, 'المبلغ الإجمالي 1,234.50 شكرا لك'),
-      h(Text, { style: { marginTop: 4, color: '#1a5', textDecoration: 'underline' } }, 'Underlined green text, ', h(Text, { style: { fontStyle: 'italic' } }, 'italic'), ' and ', h(Text, { style: { fontWeight: 'bold' } }, 'bold'), '.')),
+      h(Text, { style: { marginTop: 4, color: '#1a5', textDecoration: 'underline' } }, 'Underlined green text, ', h(Text, { style: { fontStyle: 'italic' } }, 'italic'), ' and ', h(Text, { style: { fontWeight: 'bold' } }, 'bold'), '.'),
+      h(Text, { style: { marginTop: 4 } }, 'Docs: ', h(Link, { src: 'https://example.com/docs' }, 'example.com/docs'))),
     h(View, { style: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 } },
       ...['wrap', 'tags', 'across', 'lines', 'in', 'a', 'row', 'with', 'dashed', 'borders'].map((t) =>
         h(Text, { key: t, style: { borderWidth: 1, borderStyle: 'dashed', borderColor: '#888', borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2 } }, t))),

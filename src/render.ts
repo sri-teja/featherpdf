@@ -120,16 +120,19 @@ interface Res {
 }
 
 /** A run of text as the preview draws it: plain text at a baseline, in PDF coordinates. */
-export interface TextItem { x: number; y: number; t: string; f: Face; size: number; ls: number; c: number[] }
+export interface TextItem { x: number; y: number; w: number; t: string; f: Face; size: number; ls: number; c: number[]; /** last on its line */ e?: boolean; /** a space follows in reading order */ a?: boolean }
+/** A link area, top-left origin. */
+export interface LinkArea { href: string; x: number; y: number; w: number; h: number }
 
 /** One page for the preview: PDF graphics operators, with text items in drawing order. */
-export interface SketchPage { W: number; H: number; ops: (string | TextItem)[] }
+export interface SketchPage { W: number; H: number; ops: (string | TextItem)[]; links: LinkArea[] }
 export interface Sketch { pages: SketchPage[]; imgs: Map<string, Img>; gs: Map<string, number> }
 
 class Canvas {
   s = '';
   /** set when recording for the preview */
   rec?: (string | TextItem)[];
+  links: LinkArea[] = [];
   fill = '';
   stroke = '';
   lw = -1;
@@ -186,6 +189,7 @@ class Canvas {
       'h\n';
   }
   link(href: string, x: number, y: number, w: number, h: number) {
+    if (this.rec) return void this.links.push({ href, x, y, w, h });
     const Y = this.H - y;
     this.annots.push(`<</Type/Annot/Subtype/Link/Rect[${num(x)} ${num(Y - h)} ${num(x + w)} ${num(Y)}]/Border[0 0 0]/A<</S/URI/URI${pdfText(href)}>>>>`);
   }
@@ -334,7 +338,9 @@ const text = (cv: Canvas, b: Box, x0: number, y0: number, iw: number) => {
   let fill = cv.fill;
   const deco: string[] = [];
   const rtlPara = paraRTL(b);
+  const L: [number, TextItem | null][] = [];
   for (const line of b.lines!) {
+    L.length = 0;
     const bidi = line.t.some((t) => RTL.test(t.t));
     const toks = bidi ? visual(line.t, rtlPara) : line.t;
     let spaces = 0;
@@ -363,7 +369,8 @@ const text = (cv: Canvas, b: Box, x0: number, y0: number, iw: number) => {
         const f = r.f.face!;
         // spaces alone draw nothing: only their width, underline and link count
         if (cv.rec) {
-          if (t.trim() && r.c) cv.mark({ x, y: base, t, f, size: r.size, ls: r.ls, c: r.c });
+          // kept per line in reading order (copy follows it), spaces as gaps
+          L.push([line.t.indexOf(toks[i]), t.trim() ? { x, y: base, w, t, f, size: r.size, ls: r.ls, c: r.c || [0, 0, 0, 0] } : null]);
         } else if (t.trim()) {
           const fn = `/${cv.font(f)} ${num(r.size)} Tf\n`;
           if (fn !== font) (out += fn), (font = fn);
@@ -389,6 +396,18 @@ const text = (cv: Canvas, b: Box, x0: number, y0: number, iw: number) => {
       i = j;
     }
     y += line.h;
+    if (L.length) {
+      L.sort((p, q) => p[0] - q[0]);
+      let prev: TextItem | undefined;
+      for (const [, it] of L) {
+        if (!it) {
+          if (prev) prev.a = true;
+          continue;
+        }
+        cv.mark((prev = it));
+      }
+      if (prev) (prev.a = false), (prev.e = true);
+    }
   }
   if (out.length > 3) {
     cv.s += out + 'ET\n';
@@ -439,7 +458,7 @@ export const record = (ctx: Ctx, pages: Box[]): Sketch => {
   const out: SketchPage[] = [];
   eachPage(ctx, pages, res, true, (cv, W, H) => {
     cv.rec!.push(cv.s);
-    out.push({ W, H, ops: cv.rec! });
+    out.push({ W, H, ops: cv.rec!, links: cv.links });
   });
   const inv = <K, V>(m: Map<K, V>) => new Map([...m].map(([k, v]) => [v, k]));
   return { pages: out, imgs: inv(res.imgs) as Map<string, Img>, gs: inv(res.gs) as Map<string, number> };

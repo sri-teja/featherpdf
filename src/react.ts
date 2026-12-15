@@ -73,11 +73,11 @@ const CanvasView = ({ doc, width, height, style, filename, showToolbar, ...rest 
       drawn = w;
       const run = ++n;
       import('./preview.ts')
-        .then((m) => m.toCanvases(doc, { width: w, filename }))
-        .then((cs) => {
+        .then((m) => m.toPages(doc, { width: w, filename }))
+        .then((ps) => {
           if (!live || run !== n) return;
-          for (const c of cs) c.style.cssText += ';display:block;margin:0 auto 12px;box-shadow:0 1px 3px rgba(0,0,0,.2)';
-          el.replaceChildren(...cs);
+          for (const p of ps) p.style.cssText += ';margin:0 auto 12px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2)';
+          el.replaceChildren(...ps);
         }, (e) => console.error(e));
     };
     paint();

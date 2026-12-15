@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { deflateSync, inflateSync } from 'node:zlib';
 import { sketch } from '../src/core.ts';
-import { Document, Font, Image, Page, renderSync, Text, View } from '../src/node.ts';
+import { Document, Font, Image, Link, Page, renderSync, Text, View } from '../src/node.ts';
 import { load } from '../src/node.ts';
 import { rupee } from '../src/rupee.ts';
 import { h, parse } from './helpers.ts';
@@ -54,4 +54,20 @@ test('preview text sits where the PDF draws it', async () => {
   const m = /([\d.]+) ([\d.]+) Td \(Right aligned\)Tj/.exec(parse(renderSync(one)).all)!;
   assert.equal(item.x.toFixed(2), (+m[1]).toFixed(2));
   assert.equal(item.y.toFixed(2), (+m[2]).toFixed(2));
+});
+
+test('preview text layer data: widths, spaces, line ends and links', async () => {
+  const one = h(Document, null,
+    h(Page, { size: [300, 200], style: { padding: 20, fontSize: 10 } },
+      h(Text, null, 'Hello ', h(Text, { style: { fontWeight: 'bold' } }, 'bold'), ' world'),
+      h(Text, null, 'Docs: ', h(Link, { src: 'https://example.com' }, 'example.com'))));
+  const sk = await sketch(one, env);
+  const items: any[] = sk.pages[0].ops.filter((o) => typeof o !== 'string');
+  // copying the text layer gives the original text back, a line per line
+  const copied = items.map((i) => i.t + (i.a ? ' ' : '') + (i.e ? '\n' : '')).join('').replace(/ +/g, ' ');
+  assert.equal(copied.replace(/ \n/g, '\n'), 'Hello bold world\nDocs: example.com\n');
+  for (const i of items) assert.ok(i.w > 0, `width for ${i.t}`);
+  assert.deepEqual(sk.pages[0].links.map((l) => l.href), ['https://example.com']);
+  const l = sk.pages[0].links[0];
+  assert.ok(l.x > 20 && l.w > 30 && l.h > 5 && l.y > 20 && l.y < 60, JSON.stringify(l));
 });
