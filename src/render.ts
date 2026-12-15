@@ -143,7 +143,14 @@ class Canvas {
   stroke = '';
   lw = -1;
   dash = '';
-  stack: [string, string, number, string][] = [];
+  /** text state: inside BT..ET, current font and size (Tf) and character spacing (Tc), which persist across text objects */
+  bt = false;
+  tf = '';
+  tc = 0;
+  /** where the last Td moved to, inside the open text object */
+  tx = 0;
+  ty = 0;
+  stack: [string, string, number, string, string, number][] = [];
   annots: string[] = [];
   H: number;
   r: Res;
@@ -152,12 +159,18 @@ class Canvas {
     this.r = r;
   }
 
+  /** close an open text object: paths, clips, images and q/Q aren't allowed inside one */
+  et() {
+    if (this.bt) (this.s += 'ET\n'), (this.bt = false);
+  }
   q() {
-    this.stack.push([this.fill, this.stroke, this.lw, this.dash]);
+    this.et();
+    this.stack.push([this.fill, this.stroke, this.lw, this.dash, this.tf, this.tc]);
     this.s += 'q\n';
   }
   Q() {
-    [this.fill, this.stroke, this.lw, this.dash] = this.stack.pop()!;
+    this.et();
+    [this.fill, this.stroke, this.lw, this.dash, this.tf, this.tc] = this.stack.pop()!;
     this.s += 'Q\n';
   }
   col(c: number[], stroke: boolean) {
@@ -173,6 +186,7 @@ class Canvas {
   }
   /** rectangle (y down, top-left origin), with optional corner radii */
   rect(x: number, y: number, w: number, h: number, r?: number[]) {
+    this.et();
     const Y = this.H - y - h;
     if (!r || !(r[0] || r[1] || r[2] || r[3])) {
       this.s += `${num(x)} ${num(Y)} ${num(w)} ${num(h)} re\n`;
@@ -258,6 +272,7 @@ const draw = (cv: Canvas, b: Box, ox: number, oy: number) => {
         if (!B[i] || !c) return;
         cv.col(c, true);
         cv.line(B[i], S[i]);
+        cv.et();
         cv.s += `${num(x1)} ${Y(y1)} m ${num(x2)} ${Y(y2)} l S\n`;
       };
       seg(0, x, y + B[0] / 2, x + b.w, y + B[0] / 2);
@@ -297,9 +312,10 @@ const image = (cv: Canvas, b: Box, img: Img, x: number, y: number, w: number, h:
   cv.r.size.set(img, [Math.max(dw, was?.[0] || 0), Math.max(dh, was?.[1] || 0)]);
   const dx = x + (w - dw) / 2;
   const dy = y + (h - dh) / 2;
-  cv.s += 'q\n';
+  cv.q();
   if (dw > w + 0.01 || dh > h + 0.01) cv.rect(x, y, w, h), (cv.s += 'W n\n');
-  cv.s += `${num(dw)} 0 0 ${num(dh)} ${num(dx)} ${num(cv.H - dy - dh)} cm /${n} Do\nQ\n`;
+  cv.s += `${num(dw)} 0 0 ${num(dh)} ${num(dx)} ${num(cv.H - dy - dh)} cm /${n} Do\n`;
+  cv.Q();
 };
 
 // Right-to-left: a simple bidi pass per line. Words keep their own glyph
@@ -339,12 +355,6 @@ const visual = (toks: Tok[], rtl: boolean): Tok[] => {
 const text = (cv: Canvas, b: Box, x0: number, y0: number, iw: number) => {
   const align = b.inh.textAlign || 'left';
   let y = y0;
-  let out = 'BT\n';
-  let lx = 0;
-  let ly = 0;
-  let font = '';
-  let ls = 0;
-  let fill = cv.fill;
   const deco: string[] = [];
   // right-to-left handling only for text that has any
   let any = false;
@@ -384,17 +394,18 @@ const text = (cv: Canvas, b: Box, x0: number, y0: number, iw: number) => {
           // kept per line in reading order (copy follows it), spaces as gaps
           L.push([line.t.indexOf(toks[i]), t.trim() ? { x, y: base, w, t, f, size: r.size, ls: r.ls, c: r.c || [0, 0, 0, 0] } : null]);
         } else if (t.trim()) {
+          // consecutive text shares one text object; font, spacing and colour are set only when they change
+          if (!cv.bt) (cv.s += 'BT\n'), (cv.bt = true), (cv.tx = cv.ty = 0);
           const fn = `/${cv.font(f)} ${num(r.size)} Tf\n`;
-          if (fn !== font) (out += fn), (font = fn);
-          if (r.ls !== ls) (out += num(r.ls) + ' Tc\n'), (ls = r.ls);
-          if (r.c) {
-            const c = r.c;
-            const v = c[0] === c[1] && c[1] === c[2] ? num(c[0]) + ' g' : `${num(c[0])} ${num(c[1])} ${num(c[2])} rg`;
-            if (v !== fill) (out += v + '\n'), (fill = v);
-          }
-          out += `${num(x - lx)} ${num(base - ly)} Td ${f.show(t, r.size)}\n`;
-          lx = x;
-          ly = base;
+          if (fn !== cv.tf) (cv.s += fn), (cv.tf = fn);
+          if (r.ls !== cv.tc) (cv.s += num(r.ls) + ' Tc\n'), (cv.tc = r.ls);
+          if (r.c) cv.col(r.c, false);
+          // moves are relative: step by what was written (rounded) so rounding never adds up
+          const dx = Math.round((x - cv.tx) * 100) / 100;
+          const dy = Math.round((base - cv.ty) * 100) / 100;
+          cv.s += `${num(dx)} ${num(dy)} Td ${f.show(t, r.size)}\n`;
+          cv.tx += dx;
+          cv.ty += dy;
         }
         if ((r.u || r.st) && r.dc) {
           const th = Math.max(0.5, r.size * 0.05);
@@ -420,10 +431,6 @@ const text = (cv: Canvas, b: Box, x0: number, y0: number, iw: number) => {
       }
       if (prev) (prev.a = false), (prev.e = true);
     }
-  }
-  if (out.length > 3) {
-    cv.s += out + 'ET\n';
-    cv.fill = fill;
   }
   if (deco.length) {
     cv.q();
@@ -459,6 +466,7 @@ const eachPage = (ctx: Ctx, pages: Box[], res: Res, rec: boolean, done: (cv: Can
       const cv = new Canvas(H, res);
       if (rec) cv.rec = [];
       draw(cv, pg, 0, 0);
+      cv.et();
       done(cv, W, H);
     });
   }

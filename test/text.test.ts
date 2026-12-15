@@ -42,8 +42,15 @@ test('flexWrap puts children on new lines', () => {
   const pdf = renderSync(h(Document, null, h(Page, { size: [300, 400] }, h(View, { style: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 4 } }, ...tags))));
   // 300pt fits two 105pt tags per line, so the last tag sits on line 6
   const p = parse(pdf);
-  const ys = [...p.all.matchAll(/ (\d+(?:\.\d+)?) Td \(T\d+\)Tj/g)].map((m) => +m[1]);
-  assert.equal(new Set(ys.map(Math.round)).size >= 6 || ys.length === 12, true);
+  // Td moves are relative inside a text object (BT): add them up
+  const ys: number[] = [];
+  let y = 0;
+  for (const m of p.all.matchAll(/BT\n|(-?[\d.]+) (-?[\d.]+) Td \((T\d+)\)Tj/g)) {
+    if (m[0] === 'BT\n') y = 0;
+    else (y += +m[2]), ys.push(y);
+  }
+  assert.equal(ys.length, 12);
+  assert.equal(new Set(ys.map(Math.round)).size, 6);
   if (hasPoppler) {
     const lines = textOf(pdf).split('\n').filter((l) => /T\d/.test(l));
     assert.equal(lines.length, 6);
@@ -95,4 +102,14 @@ test('Arabic lines read right to left with numbers left to right', { skip: !exis
   const ops = [...parse(pdf).all.matchAll(/\]TJ|\(([^)]*)\)Tj/g)].map((m) => m[1] ?? 'ar').filter((x) => x.trim());
   assert.deepEqual(ops, ['ar', '1,234.50', 'ar']);
   if (hasPoppler) assert.match(textOf(pdf).replace(/\s+/g, ''), /1,234\.50/);
+});
+
+test('letter spacing does not carry over to the next text', () => {
+  const pdf = renderSync(h(Document, null, h(Page, null,
+    h(Text, { style: { letterSpacing: 3 } }, 'Wide'),
+    h(View, { style: { opacity: 0.5 } }, h(Text, null, 'Inside')),
+    h(Text, null, 'Plain words here'))));
+  // character spacing is reset before text that has none
+  assert.match(parse(pdf).all, /3 Tc[\s\S]*0 Tc/);
+  if (hasPoppler) assert.match(textOf(pdf), /Plain words here/);
 });
