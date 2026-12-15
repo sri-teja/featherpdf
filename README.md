@@ -4,10 +4,10 @@ The lightest PDF generator for JavaScript. Write documents in JSX with the
 components you know from react-pdf, and get small files back, fast, in the
 browser and on Node.
 
-- **21 KB gzipped** in the browser (17 KB if you only use the built-in fonts).
+- **22 KB gzipped** in the browser (18 KB if you only use the built-in fonts).
   react-pdf is 464 KB.
-- **4-19x faster** than react-pdf, pdfmake and jsPDF on the same document,
-  and about 1-8 ms when you render the same layout again.
+- **4-23x faster** than react-pdf, pdfmake and jsPDF on the same document,
+  and about 1-5 ms when you render the same layout again.
 - **Small files.** Images are sized to how big they print, JPEG metadata is
   removed, fonts are cut down to the letters you use, and the file structure
   itself is compressed.
@@ -211,7 +211,11 @@ Over each page sits an invisible text layer, placed word by word where the
 canvas drew it. Text can be selected and copied, the browser's find works,
 screen readers can read it, and links are clickable.
 
-The preview code (7 KB gzipped) loads only when it's used. Without React,
+Long documents stay quick: only pages near the view are drawn (and pages far
+away free their memory), and zooming redraws just those pages. A 46-page
+document opens in about 45 ms and zooms in about 15 ms.
+
+The preview code (8 KB gzipped) loads only when it's used. Without React,
 `featherpdf/preview` has:
 
 - `mountViewer(el, doc, { filename })`: the whole viewer with its toolbar
@@ -250,15 +254,15 @@ can compare them.
 | @react-pdf/renderer 4.9 | 1268 KB | 464 KB |
 | pdfmake 0.3 (without its usual 800 KB font file) | 869 KB | 321 KB |
 | jsPDF 4.2 + jspdf-autotable 5.0 | 834 KB | 256 KB |
-| **featherpdf** | **48 KB** | **21 KB** |
+| **featherpdf** | **50 KB** | **22 KB** |
 
 **Render time** (median)
 
 | rows | pages | react-pdf | pdfmake | jsPDF + autotable | featherpdf | featherpdf, same layout again |
 |---|---|---|---|---|---|---|
-| 10 | 1 | 19 ms | 30 ms | 42 ms | **4.4 ms** | **1.1 ms** |
-| 40 | 2 | 40 ms | 37 ms | 46 ms | **5.3 ms** | **1.6 ms** |
-| 200 | 7 | 251 ms | 64 ms | 63 ms | **13 ms** | **7.8 ms** |
+| 10 | 1 | 19 ms | 35 ms | 44 ms | **4.8 ms** | **1.1 ms** |
+| 40 | 2 | 41 ms | 36 ms | 46 ms | **4.8 ms** | **1.3 ms** |
+| 200 | 7 | 251 ms | 61 ms | 65 ms | **11 ms** | **5.1 ms** |
 
 featherpdf's first render of a new photo also spends about 50 ms
 downsampling it. That happens once per image and size, and is cached. Pass
