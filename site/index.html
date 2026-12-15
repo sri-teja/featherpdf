@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>featherpdf: JSX to PDF, 22 KB</title>
+<meta name="description" content="Write PDFs in JSX with react-pdf's components. 22 KB gzipped, no dependencies, browser and Node, small files.">
+<link rel="icon" href="feather.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="#"><img src="feather.svg" alt="" width="28" height="28">featherpdf</a>
+    <nav>
+      <a href="#example">Example</a>
+      <a href="#numbers">Numbers</a>
+      <a href="#phones">Phones</a>
+      <a href="#fonts">Fonts</a>
+      <a href="#api">API</a>
+      <a class="btn ink" href="https://github.com/sri-teja/featherpdf">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+
+<section class="hero wrap">
+  <div class="hero-text">
+    <p class="kicker">JSX → PDF · browser and Node · MIT</p>
+    <h1>Now your PDF feels as light as a feather.</h1>
+    <p class="lede">The components you know from react-pdf (<code>Document</code>, <code>Page</code>, <code>View</code>, <code>Text</code>, <code>Image</code>), in a 22 KB library that renders in milliseconds and writes small files.</p>
+    <div class="install">
+      <code id="cmd">npm install featherpdf</code>
+      <button type="button" class="copy" data-copy="cmd" aria-label="Copy install command">Copy</button>
+    </div>
+  </div>
+  <div class="hero-art" aria-hidden="true">
+    <svg viewBox="0 0 64 64" class="big-feather"><path d="M50 9C36 10 23 19 19 34l5-2-7 12c12 1 26-6 31-17l-6 1 8-7c2-4 1-8 0-12Z" fill="#e4f222"/><path d="M47 14 19 44" stroke="#141414" stroke-width="1.4" stroke-linecap="round" fill="none"/><path d="M19 44 12 53" stroke="#141414" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>
+    <div class="scale">
+      <div class="pan"><b>22 KB</b><span>featherpdf</span></div>
+      <div class="pan heavy"><b>464 KB</b><span>react-pdf</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="stats wrap">
+  <div><b>22 KB</b><span>gzipped in the browser<br>18 KB with built-in fonts only</span></div>
+  <div><b>4–23×</b><span>faster than react-pdf, pdfmake<br>and jsPDF on the same document</span></div>
+  <div><b>90 KB</b><span>two-page file with a photo,<br>vs 406 KB from react-pdf</span></div>
+  <div><b>0</b><span>dependencies: compression<br>comes from the platform</span></div>
+</section>
+
+<section id="example" class="wrap block">
+  <h2>Write it like react-pdf</h2>
+  <p class="sub">Coming from react-pdf? Change the import. Names, props and render functions stay the same.</p>
+  <div class="code-grid">
+    <pre class="code"><code><span class="c">// report.jsx</span>
+import { Document, Page, View, Text, Image } from 'featherpdf';
+
+const s = { row: { flexDirection: 'row', paddingVertical: 5 },
+            amount: { width: 70, textAlign: 'right' } };
+
+const Report = ({ items }) =&gt; (
+  &lt;Document title="Monthly report"&gt;
+    &lt;Page size="A4" style={{ padding: 40 }}&gt;
+      &lt;Image src="/logo.png" style={{ width: 120 }} /&gt;
+      {items.map((it) =&gt; (
+        &lt;View key={it.id} wrap={false} style={s.row}&gt;
+          &lt;Text style={{ flex: 1 }}&gt;{it.name}&lt;/Text&gt;
+          &lt;Text style={s.amount}&gt;{it.total}&lt;/Text&gt;
+        &lt;/View&gt;
+      ))}
+      &lt;Text fixed render={({ pageNumber, totalPages }) =&gt;
+        `Page ${pageNumber} of ${totalPages}`} /&gt;
+    &lt;/Page&gt;
+  &lt;/Document&gt;
+);</code></pre>
+    <div class="cards">
+      <div class="card lav">
+        <h3>In the browser</h3>
+        <pre><code>await download(&lt;Report items={items} /&gt;, 'Report – March');
+open(&lt;Report /&gt;, 'Report – March');  <span class="c">// new tab, real title</span>
+const file = await toFile(&lt;Report /&gt;, 'report');
+form.append('file', file);          <span class="c">// "report.pdf", not "blob"</span></code></pre>
+      </div>
+      <div class="card mint">
+        <h3>On Node and Express</h3>
+        <pre><code>app.get('/r/:id.pdf', async (req, res) =&gt; {
+  await sendPdf(res, &lt;Report /&gt;, `Report ${req.params.id}`);
+});
+const buf = await renderToBuffer(&lt;Report /&gt;);</code></pre>
+      </div>
+      <div class="card butter">
+        <h3>No React on the server?</h3>
+        <p>Set <code>"jsxImportSource": "featherpdf"</code> in <code>tsconfig.json</code>. Same markup, featherpdf's own JSX runtime.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="numbers" class="wrap block">
+  <h2>Measured, not claimed</h2>
+  <p class="sub">The same two-page document in each library: a logo with transparency, a 1200×800 photo, a custom TrueType font in two weights, a table and page numbers. Node 22, Apple Silicon. Reproduce with <code>npm run bench</code>.</p>
+
+  <div class="charts">
+    <figure class="chart">
+      <figcaption>Browser bundle, gzipped</figcaption>
+      <div class="row"><span>react-pdf 4.9</span><i style="--w:100%"></i><b>464 KB</b></div>
+      <div class="row"><span>pdfmake 0.3</span><i style="--w:69.2%"></i><b>321 KB</b></div>
+      <div class="row"><span>jsPDF + autotable</span><i style="--w:55.2%"></i><b>256 KB</b></div>
+      <div class="row me"><span>featherpdf</span><i style="--w:4.7%"></i><b>22 KB</b></div>
+    </figure>
+    <figure class="chart">
+      <figcaption>Render time, 200 rows (7 pages)</figcaption>
+      <div class="row"><span>react-pdf</span><i style="--w:100%"></i><b>251 ms</b></div>
+      <div class="row"><span>jsPDF + autotable</span><i style="--w:25.9%"></i><b>65 ms</b></div>
+      <div class="row"><span>pdfmake</span><i style="--w:24.3%"></i><b>61 ms</b></div>
+      <div class="row me"><span>featherpdf</span><i style="--w:4.4%"></i><b>11 ms</b></div>
+    </figure>
+    <figure class="chart">
+      <figcaption>File size, 40 rows (2 pages, one photo)</figcaption>
+      <div class="row"><span>jsPDF + autotable</span><i style="--w:100%"></i><b>450 KB</b></div>
+      <div class="row"><span>pdfmake</span><i style="--w:90.4%"></i><b>407 KB</b></div>
+      <div class="row"><span>react-pdf</span><i style="--w:90.2%"></i><b>406 KB</b></div>
+      <div class="row me"><span>featherpdf</span><i style="--w:20%"></i><b>90 KB</b></div>
+    </figure>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Rows</th><th>Pages</th><th class="n">react-pdf</th><th class="n">pdfmake</th><th class="n">jsPDF</th><th class="n">featherpdf</th><th class="n">featherpdf, same layout again</th></tr></thead>
+      <tbody>
+        <tr><td>10</td><td>1</td><td class="n">19 ms</td><td class="n">35 ms</td><td class="n">44 ms</td><td class="n hl">4.8 ms</td><td class="n hl">1.1 ms</td></tr>
+        <tr><td>40</td><td>2</td><td class="n">41 ms</td><td class="n">36 ms</td><td class="n">46 ms</td><td class="n hl">4.8 ms</td><td class="n hl">1.3 ms</td></tr>
+        <tr><td>200</td><td>7</td><td class="n">251 ms</td><td class="n">61 ms</td><td class="n">65 ms</td><td class="n hl">11 ms</td><td class="n hl">5.1 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="note">A new photo also takes about 50 ms to downsample the first time; it's cached after that. Pass <code>dpi: false</code> to skip it.</p>
+</section>
+
+<section class="wrap block">
+  <h2>Where the kilobytes go</h2>
+  <p class="sub">Every saving is automatic. Output is deterministic: the same input gives the same bytes.</p>
+  <div class="tiles">
+    <div class="tile sky"><h3>Images sized to print</h3><p>Downsampled to 300 DPI of the size they're drawn at. A 4000 px phone photo shown 6 cm wide becomes about 700 px.</p></div>
+    <div class="tile peach"><h3>JPEGs copied, not re-encoded</h3><p>Small-enough JPEGs go in byte for byte, minus EXIF, XMP, colour profiles, thumbnails and comments.</p></div>
+    <div class="tile mint"><h3>Opaque PNGs untouched</h3><p>PDF reads PNG's compressed rows directly. Transparent PNGs split once; an all-opaque alpha is dropped, grey stays one channel.</p></div>
+    <div class="tile rose"><h3>Each image stored once</h3><p>A logo on every page is stored once, and prepared images are cached across renders.</p></div>
+    <div class="tile lav"><h3>Fonts cut to the letters used</h3><p>A 400 KB font adds 3–15 KB. Helvetica, Times and Courier add nothing.</p></div>
+    <div class="tile butter"><h3>Compact structure</h3><p>PDF 1.5 object and cross-reference streams and the shortest operators. A one-page text document is about 1 KB.</p></div>
+  </div>
+</section>
+
+<section id="phones" class="wrap block split">
+  <div>
+    <h2>Previews that work on phones</h2>
+    <p class="sub">Phone browsers won't show a PDF inline. <code>&lt;PDFViewer&gt;</code> uses the browser's viewer on desktop and draws the pages itself on phones, from the same layout and fonts, so every line breaks in the same place as the PDF.</p>
+    <ul class="checks">
+      <li>Toolbar: thumbnails, page jump, zoom, fit to width or page, rotate, two-page view, download, print, document properties</li>
+      <li>Selectable, copyable, searchable text and clickable links</li>
+      <li>Only pages near the view are drawn: a 46-page document opens in about 45 ms and zooms in about 15 ms</li>
+      <li>Print works on phones too, at print resolution</li>
+      <li>8 KB gzipped, loaded only when a preview is shown</li>
+    </ul>
+  </div>
+  <pre class="code"><code>import { PDFViewer } from 'featherpdf/react';
+
+&lt;PDFViewer style={{ width: '100%', height: 600 }}
+  filename="report.pdf"&gt;
+  &lt;Report items={items} /&gt;
+&lt;/PDFViewer&gt;
+
+<span class="c">// without React</span>
+import { mountViewer } from 'featherpdf/preview';
+const viewer = mountViewer(el, &lt;Report /&gt;,
+  { filename: 'report.pdf' });</code></pre>
+</section>
+
+<section id="fonts" class="wrap block">
+  <h2>Fonts for every script</h2>
+  <div class="tiles three">
+    <div class="tile lav">
+      <h3>Fallback lists</h3>
+      <p>Each character uses the first font that has it, so names in other scripts never print as empty boxes.</p>
+      <pre><code>fontFamily: ['Inter', 'Noto Sans Arabic']</code></pre>
+    </div>
+    <div class="tile mint">
+      <h3>Complex scripts</h3>
+      <p>Devanagari, Tamil, Arabic, Hebrew, Thai and more are shaped with HarfBuzz, loaded only when a document needs it.</p>
+      <pre><code>npm install harfbuzzjs</code></pre>
+    </div>
+    <div class="tile peach">
+      <h3>Currency signs</h3>
+      <p>A 0.9 KB one-glyph font adds ₹ to the built-in Helvetica, in regular and bold.</p>
+      <pre><code>import { rupee } from 'featherpdf/rupee';</code></pre>
+    </div>
+  </div>
+</section>
+
+<section id="api" class="wrap block">
+  <h2>API at a glance</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Function</th><th>Browser</th><th>Node</th></tr></thead>
+      <tbody>
+        <tr><td><code>render(doc, opts?)</code></td><td>bytes</td><td>bytes</td></tr>
+        <tr><td><code>toBlob(doc, opts?)</code></td><td>Blob</td><td></td></tr>
+        <tr><td><code>toFile(doc, filename)</code></td><td>named File for uploads</td><td></td></tr>
+        <tr><td><code>download(doc, filename)</code></td><td>saves the file</td><td></td></tr>
+        <tr><td><code>open(doc, filename)</code></td><td>new tab with the name as title</td><td></td></tr>
+        <tr><td><code>renderToBuffer(doc, opts?)</code></td><td></td><td>Buffer</td></tr>
+        <tr><td><code>renderSync(doc, opts?)</code></td><td></td><td>Buffer, no await</td></tr>
+        <tr><td><code>sendPdf(res, doc, filename)</code></td><td></td><td>Express / Node http</td></tr>
+        <tr><td><code>renderToStream</code>, <code>renderToFile</code></td><td></td><td>react-pdf compatible</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="note">Options: <code>filename</code>, <code>dpi</code> (default 300, <code>false</code> keeps images as given), <code>quality</code> (JPEG, default 0.85). Images: URL, data URL, path, bytes, Blob, or a request object. JPEG and PNG.</p>
+
+  <div class="support">
+    <div class="card sky">
+      <h3>Supported</h3>
+      <p><b>Layout:</b> flexbox with wrap, grow, shrink, gap and min/max sizes; absolute and relative positioning; %, pt, in, mm, cm.</p>
+      <p><b>Boxes:</b> margin, padding, per-side borders (solid, dashed, dotted, rounded), background, opacity, overflow hidden.</p>
+      <p><b>Text:</b> weights and styles, justify, line height, letter spacing, underline, nested styles, inline links, <code>maxLines</code> with ellipsis, right-to-left.</p>
+      <p><b>Pages:</b> A3–A6, Letter, Legal and custom sizes, landscape, automatic breaks, fixed headers and footers, page numbers, orphans and widows.</p>
+    </div>
+    <div class="card rose">
+      <h3>Not yet</h3>
+      <p><code>Svg</code>, <code>Canvas</code> and <code>Note</code>; hyphenation; emoji images; internal links; <code>.otf</code> and <code>.woff</code> fonts (use <code>.ttf</code>); interlaced PNGs; full Unicode bidi.</p>
+      <p><a href="https://github.com/sri-teja/featherpdf/issues">Open an issue</a> if you need one.</p>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap bar">
+    <span class="brand small"><img src="feather.svg" alt="" width="20" height="20">featherpdf</span>
+    <span>MIT licence. The name and logo are not covered by the licence.</span>
+    <a href="https://github.com/sri-teja/featherpdf">GitHub</a>
+  </div>
+</footer>
+
+</body>
+</html>
