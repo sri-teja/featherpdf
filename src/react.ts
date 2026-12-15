@@ -58,37 +58,25 @@ const NativeView = ({ doc, width, height, showToolbar, filename, ...rest }: Reco
   return h('iframe', { width, height, ...rest, src: url ? (showToolbar ? url : url + '#toolbar=0') : undefined, title: filename || 'PDF' });
 };
 
-/** Pages drawn by featherpdf itself on canvases: no PDF is built, works on phones. */
+/** Pages drawn by featherpdf itself, with its own toolbar: no PDF is built, works on phones. */
 const CanvasView = ({ doc, width, height, style, filename, showToolbar, ...rest }: Record<string, any>) => {
   const ref = React.useRef<HTMLDivElement>(null);
+  const view = React.useRef<Promise<import('./preview.ts').Viewer | undefined> | undefined>(undefined);
   React.useEffect(() => {
-    const el = ref.current;
-    if (!el || !doc) return;
+    const el = ref.current!;
     let live = true;
-    let drawn = 0;
-    let n = 0;
-    const paint = () => {
-      const w = Math.floor(el.clientWidth) - 24;
-      if (w <= 0 || Math.abs(w - drawn) < 2) return;
-      drawn = w;
-      const run = ++n;
-      import('./preview.ts')
-        .then((m) => m.toPages(doc, { width: w, filename }))
-        .then((ps) => {
-          if (!live || run !== n) return;
-          for (const p of ps) p.style.cssText += ';margin:0 auto 12px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2)';
-          el.replaceChildren(...ps);
-        }, (e) => console.error(e));
-    };
-    paint();
-    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(paint) : null;
-    ro?.observe(el);
+    view.current = import('./preview.ts').then((m) => (live ? m.mountViewer(el, doc, { filename, toolbar: showToolbar }) : undefined));
     return () => {
       live = false;
-      ro?.disconnect();
+      view.current?.then((v) => v?.destroy());
     };
+  }, [showToolbar, filename]);
+  const first = React.useRef(true);
+  React.useEffect(() => {
+    if (first.current) return void (first.current = false);
+    view.current?.then((v) => v?.update(doc));
   }, [doc]);
-  return h('div', { ...rest, ref, role: 'document', style: { width, height, overflow: 'auto', background: '#e8e8e8', padding: 12, boxSizing: 'border-box', ...style } });
+  return h('div', { ...rest, ref, role: 'document', style: { width, height, background: '#e8e8e8', ...style } });
 };
 
 /**

@@ -190,16 +190,26 @@ import { PDFViewer } from 'featherpdf/react';
   <Invoice />
 </PDFViewer>
 
-<PDFViewer mode="canvas">…</PDFViewer> // always draw it ourselves ('native' for always the browser's)
+<PDFViewer mode="canvas" filename="order.pdf">…</PDFViewer> // always draw it ourselves ('native': always the browser's)
 ```
+
+The canvas view has its own toolbar: page number, zoom in and out, fit to
+width, download and print. Ctrl/⌘ + scroll, trackpad pinch and Ctrl/⌘ `+` `-`
+`0` zoom too. Print works on phones as well: the pages are drawn at print
+resolution and only they are printed. `showToolbar={false}` hides it.
 
 Over each page sits an invisible text layer, placed word by word where the
 canvas drew it. Text can be selected and copied, the browser's find works,
 screen readers can read it, and links are clickable.
 
-The preview code loads only when it's used. Without React, `featherpdf/preview`
-has `toPages(doc, { width })`, which returns a `<div>` per page with the text
-layer, and `toCanvases(doc, { width })`, which returns bare canvases.
+The preview code (4.6 KB gzipped) loads only when it's used. Without React,
+`featherpdf/preview` has:
+
+- `mountViewer(el, doc, { filename })`: the whole viewer with its toolbar
+  inside `el`; returns `{ update, zoomIn, zoomOut, fit, print, download, destroy }`.
+- `printDoc(doc)`: print without showing anything.
+- `toPages(doc, { width })`: a `<div>` per page with the text layer.
+- `toCanvases(doc, { width })`: bare canvases.
 
 ## What makes the files small
 

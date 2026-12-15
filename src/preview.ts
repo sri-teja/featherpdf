@@ -5,7 +5,7 @@
 // positions. Works where browsers can't show PDFs inline (phones).
 // A separate entry, loaded only when a preview is drawn.
 
-import { _sketch, type RenderOptions } from './index.ts';
+import { _sketch, download, type RenderOptions } from './index.ts';
 import type { Face } from './face.ts';
 import type { Img } from './image.ts';
 import type { Sketch, SketchPage, TextItem } from './render.ts';
@@ -136,7 +136,9 @@ const prepare = async (doc: unknown, o: PreviewOptions) => {
 };
 
 const canvas = (p: SketchPage, cssW: number, ratio: number, sk: Sketch, fonts: Map<Face, string>, bms: Map<Img, ImageBitmap | null>) => {
-  const k = (cssW / p.W) * ratio;
+  let k = (cssW / p.W) * ratio;
+  const area = p.W * p.H * k * k;
+  if (area > 16e6) k *= Math.sqrt(16e6 / area); // browsers refuse bigger canvases (iOS: 16.7M pixels)
   const c = document.createElement('canvas');
   c.width = Math.round(p.W * k);
   c.height = Math.round(p.H * k);
@@ -184,65 +186,319 @@ const blank = (layer: HTMLElement, end: HTMLElement) =>
     else if (after) sel.extend(after, 0);
   });
 
+type State = Awaited<ReturnType<typeof prepare>>;
+
+const style = () => {
+  if (styled || typeof document === 'undefined') return;
+  styled = true;
+  const st = document.createElement('style');
+  st.textContent = STYLE;
+  document.head.appendChild(st);
+};
+
+const pageDiv = (st: State, p: SketchPage, cssW: number, g: CanvasRenderingContext2D, ratio = st.ratio): HTMLDivElement => {
+  const { sk, fonts, bms } = st;
+  const s = cssW / p.W; // CSS px per point
+  const page = document.createElement('div');
+  page.style.cssText = `position:relative;width:${cssW}px;height:${(cssW * p.H) / p.W}px`;
+  const c = canvas(p, cssW, ratio, sk, fonts, bms);
+  c.style.display = 'block';
+  const layer = document.createElement('div');
+  layer.className = 'fpdf-text';
+  for (const op of p.ops) {
+    if (typeof op === 'string') continue;
+    const span = document.createElement('span');
+    const px = op.size * s;
+    const font = fonts.get(op.f)!.replace('{size}', String(px));
+    span.textContent = op.a ? op.t + ' ' : op.t;
+    span.style.font = font;
+    span.style.lineHeight = '1';
+    // place the baseline where the canvas drew it: with line-height 1 the
+    // baseline sits half the leftover leading plus the ascender below the top
+    const asc = op.f.asc;
+    const top = (p.H - op.y) * s - ((1 - (asc - op.f.desc)) / 2 + asc) * px;
+    g.font = font;
+    // stretch to the width the canvas used (a trailing space just overhangs)
+    const mw = g.measureText(op.t).width;
+    const sx = mw > 0 ? (op.w * s) / mw : 1;
+    span.style.left = op.x * s + 'px';
+    span.style.top = top + 'px';
+    if (Math.abs(sx - 1) > 0.001) span.style.transform = `scaleX(${sx})`;
+    layer.appendChild(span);
+    if (op.e) layer.appendChild(document.createElement('br'));
+  }
+  for (const l of p.links) {
+    const a = document.createElement('a');
+    a.href = l.href;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.title = l.href;
+    a.style.cssText = `left:${l.x * s}px;top:${l.y * s}px;width:${l.w * s}px;height:${l.h * s}px`;
+    layer.appendChild(a);
+  }
+  const end = document.createElement('div');
+  end.className = 'fpdf-end';
+  layer.append(end);
+  blank(layer, end);
+  page.append(c, layer);
+  return page;
+};
+
 /**
  * Like toCanvases, but each page is a <div> with the canvas plus an invisible
  * text layer on top, so text can be selected, copied and found with the
  * browser's find, and links are clickable.
  */
 export const toPages = async (doc: unknown, o: PreviewOptions = {}): Promise<HTMLDivElement[]> => {
-  const { sk, fonts, bms, ratio } = await prepare(doc, o);
-  if (!styled && typeof document !== 'undefined') {
-    styled = true;
+  const st = await prepare(doc, o);
+  style();
+  const g = document.createElement('canvas').getContext('2d')!;
+  return st.sk.pages.map((p) => pageDiv(st, p, o.width || p.W, g));
+};
+
+// printing -------------------------------------------------------------------
+
+/**
+ * Print the document from the page itself, so it works where browsers can't
+ * show PDFs (phones): pages are drawn at print resolution and only they print.
+ */
+const printState = (st: State) =>
+  new Promise<void>((done) => {
+    const box = document.createElement('div');
+    box.className = 'fpdf-print';
+    const p0 = st.sk.pages[0];
+    const css = document.createElement('style');
+    css.textContent =
+      `.fpdf-print{display:none}@media print{body>:not(.fpdf-print){display:none!important}.fpdf-print{display:block}` +
+      `.fpdf-print img{display:block;break-after:page;page-break-after:always}}@page{size:${p0.W}pt ${p0.H}pt;margin:0}`;
+    const imgs = st.sk.pages.map((p) => {
+      const c = canvas(p, p.W, 200 / 72, st.sk, st.fonts, st.bms); // about 200 dpi
+      const img = new Image();
+      img.style.cssText = `width:${p.W}pt;height:${p.H}pt`;
+      img.src = c.toDataURL('image/png');
+      return img;
+    });
+    box.append(css, ...imgs);
+    document.body.appendChild(box);
+    let gone = false;
+    const clean = () => {
+      if (gone) return;
+      gone = true;
+      box.remove();
+      removeEventListener('afterprint', clean);
+      done();
+    };
+    Promise.all(imgs.map((i) => i.decode().catch(() => {}))).then(() => {
+      addEventListener('afterprint', clean);
+      print();
+      setTimeout(clean, 1000); // print() returns once the dialog closes where afterprint doesn't fire
+    });
+  });
+
+/** Print the document: its pages only, at print resolution, from the current page. */
+export const printDoc = async (doc: unknown, o: RenderOptions = {}): Promise<void> => printState(await prepare(doc, o));
+
+// viewer ---------------------------------------------------------------------
+
+export interface ViewerOptions extends RenderOptions {
+  /** show the toolbar (default true) */
+  toolbar?: boolean;
+}
+
+export interface Viewer {
+  /** show another document (or the same one, changed) */
+  update(doc: unknown): void;
+  zoomIn(): void;
+  zoomOut(): void;
+  /** zoom so the widest page fills the width */
+  fit(): void;
+  print(): Promise<void>;
+  download(): Promise<void>;
+  destroy(): void;
+}
+
+const ICON: Record<string, string> = {
+  out: '<path d="M5 12h14"/>',
+  in: '<path d="M5 12h14M12 5v14"/>',
+  fit: '<path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4"/>',
+  down: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  print: '<path d="M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2"/><path d="M7 14h10v6H7z"/>',
+};
+const STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
+const PX = 96 / 72; // 100% = the page's real size on screen
+
+const BAR_STYLE =
+  '.fpdf-bar{display:flex;align-items:center;gap:2px;height:40px;padding:0 8px;flex:none;background:#fff;border-bottom:1px solid #ddd;color:#333;font:13px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums;user-select:none;-webkit-user-select:none}' +
+  '.fpdf-bar button{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:6px;background:none;color:inherit;cursor:pointer}' +
+  '.fpdf-bar button:hover{background:#f0f0f0}.fpdf-bar button:disabled{opacity:.4;cursor:default;background:none}' +
+  '.fpdf-bar button:focus-visible{outline:2px solid #2563eb;outline-offset:-2px}' +
+  '.fpdf-bar svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}' +
+  '.fpdf-bar .z{min-width:46px;text-align:center}.fpdf-bar .sp{flex:1}.fpdf-bar .sep{width:1px;height:20px;background:#ddd;margin:0 6px}';
+
+/**
+ * A complete viewer in `el`: pages drawn by featherpdf with selectable text,
+ * and a toolbar with page number, zoom, fit to width, download and print.
+ * Ctrl/Cmd + wheel, trackpad pinch and Ctrl/Cmd +, -, 0 zoom too.
+ */
+export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}): Viewer => {
+  style();
+  if (!document.getElementById('fpdf-bar-style')) {
     const st = document.createElement('style');
-    st.textContent = STYLE;
+    st.id = 'fpdf-bar-style';
+    st.textContent = BAR_STYLE;
     document.head.appendChild(st);
   }
   const g = document.createElement('canvas').getContext('2d')!;
-  return sk.pages.map((p) => {
-    const cssW = o.width || p.W;
-    const s = cssW / p.W; // CSS px per point
-    const page = document.createElement('div');
-    page.style.cssText = `position:relative;width:${cssW}px;height:${(cssW * p.H) / p.W}px`;
-    const c = canvas(p, cssW, ratio, sk, fonts, bms);
-    c.style.display = 'block';
-    const layer = document.createElement('div');
-    layer.className = 'fpdf-text';
-    for (const op of p.ops) {
-      if (typeof op === 'string') continue;
-      const span = document.createElement('span');
-      const px = op.size * s;
-      const font = fonts.get(op.f)!.replace('{size}', String(px));
-      span.textContent = op.a ? op.t + ' ' : op.t;
-      span.style.font = font;
-      span.style.lineHeight = '1';
-      // place the baseline where the canvas drew it: with line-height 1 the
-      // baseline sits half the leftover leading plus the ascender below the top
-      const asc = op.f.asc;
-      const top = (p.H - op.y) * s - ((1 - (asc - op.f.desc)) / 2 + asc) * px;
-      g.font = font;
-      // stretch to the width the canvas used (a trailing space just overhangs)
-      const mw = g.measureText(op.t).width;
-      const sx = mw > 0 ? (op.w * s) / mw : 1;
-      span.style.left = op.x * s + 'px';
-      span.style.top = top + 'px';
-      if (Math.abs(sx - 1) > 0.001) span.style.transform = `scaleX(${sx})`;
-      layer.appendChild(span);
-      if (op.e) layer.appendChild(document.createElement('br'));
+  const btn = (k: string, label: string, on: () => void) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.title = b.ariaLabel = label;
+    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
+    b.onclick = on;
+    return b;
+  };
+  const div = (cls: string) => Object.assign(document.createElement('div'), { className: cls });
+
+  el.style.display = 'flex';
+  el.style.flexDirection = 'column';
+  el.style.overflow = 'hidden';
+  const scroller = div('fpdf-scroll');
+  scroller.tabIndex = 0;
+  scroller.style.cssText = 'position:relative;flex:1;min-height:0;overflow:auto;outline:none;background:#e8e8e8';
+  const sheet = div('fpdf-sheet');
+  sheet.style.cssText = 'width:max-content;min-width:100%;padding:12px;box-sizing:border-box';
+  scroller.append(sheet);
+
+  const pageNo = div('n');
+  const zoom = div('z');
+  const outB = btn('out', 'Zoom out', () => step(-1));
+  const inB = btn('in', 'Zoom in', () => step(1));
+  const downB = btn('down', 'Download', () => void v.download());
+  const printB = btn('print', 'Print', () => void v.print());
+  if (o.toolbar !== false) {
+    const bar = div('fpdf-bar');
+    bar.setAttribute('role', 'toolbar');
+    bar.append(pageNo, div('sp'), outB, zoom, inB, btn('fit', 'Fit to width', () => v.fit()), div('sp'), downB, printB);
+    el.replaceChildren(bar, scroller);
+  } else el.replaceChildren(scroller);
+
+  let cur = doc;
+  let st: State | undefined;
+  let scale = 0; // CSS px per point
+  let fitting = true;
+  let run = 0;
+  let pages: HTMLDivElement[] = [];
+
+  const fitScale = () => {
+    const w = Math.max(...st!.sk.pages.map((p) => p.W));
+    return Math.max(0.1, (scroller.clientWidth - 24) / w);
+  };
+  const show = (next: number) => {
+    if (!st) return;
+    // keep the point at the middle of the view where it is
+    const fx = (scroller.scrollLeft + scroller.clientWidth / 2) / (scroller.scrollWidth || 1);
+    const fy = (scroller.scrollTop + scroller.clientHeight / 2) / (scroller.scrollHeight || 1);
+    const was = pages.length;
+    scale = next;
+    pages = st.sk.pages.map((p) => {
+      const d = pageDiv(st!, p, p.W * scale, g);
+      d.style.cssText += ';margin:0 auto 12px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2)';
+      return d;
+    });
+    sheet.replaceChildren(...pages);
+    if (was) {
+      scroller.scrollLeft = fx * scroller.scrollWidth - scroller.clientWidth / 2;
+      scroller.scrollTop = fy * scroller.scrollHeight - scroller.clientHeight / 2;
     }
-    for (const l of p.links) {
-      const a = document.createElement('a');
-      a.href = l.href;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      a.title = l.href;
-      a.style.cssText = `left:${l.x * s}px;top:${l.y * s}px;width:${l.w * s}px;height:${l.h * s}px`;
-      layer.appendChild(a);
-    }
-    const end = document.createElement('div');
-    end.className = 'fpdf-end';
-    layer.append(end);
-    blank(layer, end);
-    page.append(c, layer);
-    return page;
-  });
+    const pct = Math.round((scale / PX) * 100);
+    zoom.textContent = pct + '%';
+    outB.disabled = scale / PX <= STEPS[0] + 1e-3;
+    inB.disabled = scale / PX >= STEPS[STEPS.length - 1] - 1e-3;
+    onScroll();
+  };
+  const step = (dir: number) => {
+    if (!st) return;
+    const z = scale / PX;
+    const next = dir > 0 ? STEPS.find((s) => s > z + 1e-3) : [...STEPS].reverse().find((s) => s < z - 1e-3);
+    if (next) (fitting = false), show(next * PX);
+  };
+  const onScroll = () => {
+    if (!pages.length) return (pageNo.textContent = '');
+    const y = scroller.scrollTop + scroller.clientHeight / 3;
+    let i = 0;
+    while (i < pages.length - 1 && pages[i].offsetTop + pages[i].offsetHeight < y) i++;
+    pageNo.textContent = `${i + 1} / ${pages.length}`;
+  };
+  scroller.addEventListener('scroll', onScroll, { passive: true });
+
+  // Ctrl/Cmd + wheel and trackpad pinch (which browsers send as ctrl + wheel)
+  let acc = 0;
+  let raf = 0;
+  const wheel = (e: WheelEvent) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    if (!st) return;
+    acc += e.deltaY;
+    if (!raf)
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const z = Math.min(STEPS[STEPS.length - 1], Math.max(STEPS[0], (scale / PX) * Math.exp(-acc / 400)));
+        acc = 0;
+        fitting = false;
+        show(z * PX);
+      });
+  };
+  scroller.addEventListener('wheel', wheel, { passive: false });
+  const key = (e: KeyboardEvent) => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    if (e.key === '=' || e.key === '+') step(1);
+    else if (e.key === '-') step(-1);
+    else if (e.key === '0') v.fit();
+    else return;
+    e.preventDefault();
+  };
+  el.addEventListener('keydown', key);
+
+  let lastW = 0;
+  const ro = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(() => {
+        const w = scroller.clientWidth;
+        if (fitting && st && Math.abs(w - lastW) > 1) (lastW = w), show(fitScale());
+      })
+    : null;
+  ro?.observe(scroller);
+
+  const load = (d: unknown) => {
+    const n = ++run;
+    prepare(d, o).then((s) => {
+      if (n !== run) return;
+      st = s;
+      lastW = scroller.clientWidth;
+      show(fitting ? fitScale() : scale);
+    }, (e) => console.error(e));
+  };
+
+  const busy = (b: HTMLButtonElement, p: Promise<void>) => {
+    b.disabled = true;
+    return p.finally(() => (b.disabled = false));
+  };
+  const v: Viewer = {
+    update: (d) => load((cur = d)),
+    zoomIn: () => step(1),
+    zoomOut: () => step(-1),
+    fit: () => {
+      fitting = true;
+      if (st) show(fitScale());
+    },
+    print: () => busy(printB, st ? printState(st) : prepare(cur, o).then(printState)),
+    download: () => busy(downB, download(cur as any, o.filename)),
+    destroy: () => {
+      run++;
+      ro?.disconnect();
+      el.removeEventListener('keydown', key);
+      el.replaceChildren();
+    },
+  };
+  load(doc);
+  return v;
 };
