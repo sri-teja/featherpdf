@@ -5,7 +5,7 @@
 // positions. Works where browsers can't show PDFs inline (phones).
 // A separate entry, loaded only when a preview is drawn.
 
-import { _sketch, download, type RenderOptions } from './index.ts';
+import { _sketch, download, toBlob, type RenderOptions } from './index.ts';
 import type { Face } from './face.ts';
 import type { Img } from './image.ts';
 import type { Sketch, SketchPage, TextItem } from './render.ts';
@@ -392,6 +392,10 @@ const turned = (inner: HTMLElement, w: number, h: number, rot: number) => {
 };
 
 const fmt = (n: number) => (Math.round(n * 100) / 100).toString();
+const bytes = (n: number) =>
+  (n < 1024 ? n + ' bytes' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB') +
+  (n < 1024 ? '' : ` (${n.toLocaleString('en-US')} bytes)`);
+const sizes = new WeakMap<object, Promise<number>>();
 
 /**
  * A complete viewer in `el`: pages drawn by featherpdf with selectable text,
@@ -627,6 +631,7 @@ export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}
     const inch = (pt: number) => fmt(pt / 72);
     const rows: [string, string | undefined][] = [
       ['File name', o.filename],
+      ['File size', 'Calculating…'],
       ['Title', m.title],
       ['Author', m.author],
       ['Subject', m.subject],
@@ -643,11 +648,20 @@ export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}
     card.setAttribute('aria-modal', 'true');
     card.setAttribute('aria-label', 'Document properties');
     const t = el_('table');
+    let sizeCell: HTMLElement | undefined;
     for (const [k, val] of rows) {
       const tr = el_('tr');
-      tr.append(el_('th', '', k), el_('td', '', val || '–'));
+      const td = el_('td', '', val || '–');
+      if (k === 'File size') sizeCell = td;
+      tr.append(el_('th', '', k), td);
       t.append(tr);
     }
+    // the size of the PDF a download gives: built once per document, only when asked
+    const forSt = st;
+    (sizes.get(forSt) || (sizes.set(forSt, toBlob(cur, o).then((b) => b.size)), sizes.get(forSt)!)).then(
+      (n) => sizeCell && (sizeCell.textContent = bytes(n)),
+      () => sizeCell && (sizeCell.textContent = '–'),
+    );
     const ok = el_('button', 'ok', 'Close');
     ok.type = 'button';
     const close = () => (dlg.remove(), moreB.focus());

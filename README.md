@@ -201,6 +201,7 @@ The canvas view has its own toolbar, like a browser's PDF viewer:
   fit to page
 - rotate, download and print
 - a ⋮ menu with rotate both ways, two-page view and document properties
+  (including the file size, worked out only when the dialog is opened)
 
 Ctrl/⌘ + scroll, trackpad pinch and Ctrl/⌘ `+` `-` `0` zoom too; Ctrl/⌘ `\`
 switches the fit. Print works on phones as well: the pages are drawn at print
