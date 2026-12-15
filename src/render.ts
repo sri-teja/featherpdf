@@ -211,8 +211,11 @@ class Canvas {
   }
 }
 
-const radii = (s: Record<string, any>, w: number) =>
-  ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map((c) => len(s['border' + c + 'Radius'], w) || 0);
+const NO_RADII = [0, 0, 0, 0];
+const radii = (s: Record<string, any>, w: number): number[] => {
+  const a = s.borderTopLeftRadius, b = s.borderTopRightRadius, c = s.borderBottomRightRadius, d = s.borderBottomLeftRadius;
+  return a === undefined && b === undefined && c === undefined && d === undefined ? NO_RADII : [len(a, w) || 0, len(b, w) || 0, len(c, w) || 0, len(d, w) || 0];
+};
 
 const draw = (cv: Canvas, b: Box, ox: number, oy: number) => {
   const s = b.s;
@@ -236,16 +239,16 @@ const draw = (cv: Canvas, b: Box, ox: number, oy: number) => {
   }
   const B = borders(s);
   if (B[0] || B[1] || B[2] || B[3]) {
-    const C = ['Top', 'Right', 'Bottom', 'Left'].map((k) => s['border' + k + 'Color'] || 'black');
-    const S = ['Top', 'Right', 'Bottom', 'Left'].map((k) => s['border' + k + 'Style'] || 'solid');
-    const same = B.every((v) => v === B[0]) && C.every((v) => v === C[0]) && S.every((v) => v === S[0]);
-    if (same || R.some((r) => r)) {
+    const C = [s.borderTopColor || 'black', s.borderRightColor || 'black', s.borderBottomColor || 'black', s.borderLeftColor || 'black'];
+    const S = [s.borderTopStyle || 'solid', s.borderRightStyle || 'solid', s.borderBottomStyle || 'solid', s.borderLeftStyle || 'solid'];
+    const same = B[0] === B[1] && B[1] === B[2] && B[2] === B[3] && C[0] === C[1] && C[1] === C[2] && C[2] === C[3] && S[0] === S[1] && S[1] === S[2] && S[2] === S[3];
+    if (same || R[0] || R[1] || R[2] || R[3]) {
       const c = color(C[0]);
       if (c) {
         cv.col(c, true);
         cv.line(B[0], S[0]);
         const h = B[0] / 2;
-        cv.rect(x + h, y + h, b.w - B[0], b.h - B[0], R.map((r) => Math.max(0, r - h)));
+        cv.rect(x + h, y + h, b.w - B[0], b.h - B[0], R === NO_RADII ? R : R.map((r) => Math.max(0, r - h)));
         cv.s += 'S\n';
       }
     } else {
@@ -343,11 +346,14 @@ const text = (cv: Canvas, b: Box, x0: number, y0: number, iw: number) => {
   let ls = 0;
   let fill = cv.fill;
   const deco: string[] = [];
-  const rtlPara = paraRTL(b);
+  // right-to-left handling only for text that has any
+  let any = false;
+  for (const ru of b.runs!) if (RTL.test(ru.t)) { any = true; break; }
+  const rtlPara = any && paraRTL(b);
   const L: [number, TextItem | null][] = [];
   for (const line of b.lines!) {
     L.length = 0;
-    const bidi = line.t.some((t) => RTL.test(t.t));
+    const bidi = any && line.t.some((t) => RTL.test(t.t));
     const toks = bidi ? visual(line.t, rtlPara) : line.t;
     let spaces = 0;
     if (align === 'justify' && !line.end) for (const t of toks) if (t.k === 1) spaces++;

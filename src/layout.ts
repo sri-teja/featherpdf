@@ -6,20 +6,21 @@ import type { Box, FontRef, Line, Run, Tok } from './build.ts';
 import { COMPLEX } from './shape.ts';
 import { len, type Len, type Style } from './style.ts';
 
-const SIDES = ['Top', 'Right', 'Bottom', 'Left'];
-
 // Box values read on every layout pass, gathered once per style object.
 // Lists without percentages are kept as numbers and returned as they are.
 interface Sz { p: Len[]; m: Len[]; pn?: number[]; mn?: number[]; b: number[]; mm: Len[] }
 const SZ = new WeakMap<Style, Sz>();
-const fixed = (a: Len[]) => (a.every((v) => typeof v !== 'object') ? a.map((v) => (v as number) || 0) : undefined);
+const fixed = (a: Len[]) => {
+  for (let i = 0; i < 4; i++) if (typeof a[i] === 'object') return undefined;
+  return [+a[0]! || 0, +a[1]! || 0, +a[2]! || 0, +a[3]! || 0];
+};
 const sz = (s: Style): Sz => {
   let c = SZ.get(s);
   if (!c) {
-    const p = SIDES.map((k) => s['padding' + k] as Len);
-    const m = SIDES.map((k) => s['margin' + k] as Len);
-    const mm = ['maxWidth', 'minWidth', 'maxHeight', 'minHeight'].map((k) => s[k] as Len);
-    SZ.set(s, (c = { p, m, pn: fixed(p), mn: fixed(m), b: SIDES.map((k) => (s['border' + k + 'Width'] as number) || 0), mm }));
+    const p = [s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft] as Len[];
+    const m = [s.marginTop, s.marginRight, s.marginBottom, s.marginLeft] as Len[];
+    const b = [+s.borderTopWidth! || 0, +s.borderRightWidth! || 0, +s.borderBottomWidth! || 0, +s.borderLeftWidth! || 0];
+    SZ.set(s, (c = { p, m, pn: fixed(p), mn: fixed(m), b, mm: [s.maxWidth, s.minWidth, s.maxHeight, s.minHeight] as Len[] }));
   }
   return c;
 };
@@ -90,16 +91,50 @@ const byFont = (r: Run): Run[] => {
   return out;
 };
 
+// Words (ending at a space or after a hyphen), runs of spaces/tabs, and line
+// breaks. A word that starts a run right after another word is glued to it.
 const tokens = (b: Box): Tok[] => {
   if (b.tok) return b.tok;
   const out: Tok[] = [];
-  for (const r of b.runs!.flatMap(byFont)) {
-    for (const m of r.t.matchAll(/\r?\n|[ \t]+|[^ \t\r\n]+?(?:-|(?=[ \t\r\n])|$)/g)) {
-      const t = m[0];
-      const k = t[0] === '\n' || t[0] === '\r' ? 2 : t[0] === ' ' || t[0] === '\t' ? 1 : 0;
-      const prev = out[out.length - 1];
-      const g = k === 0 && m.index === 0 && prev?.k === 0 && !prev.t.endsWith('-');
-      out.push({ r, t: k === 1 ? t.replace(/\t/g, ' ') : t, w: k === 2 ? 0 : textW(r, t), k, g });
+  for (const r0 of b.runs!) {
+    for (const r of r0.fb ? byFont(r0) : [r0]) {
+      const s = r.t;
+      const n = s.length;
+      let i = 0;
+      while (i < n) {
+        const c = s.charCodeAt(i);
+        let j = i + 1;
+        let k: 0 | 1 | 2;
+        if (c === 13) {
+          if (s.charCodeAt(j) !== 10) {
+            i = j; // a lone carriage return is dropped
+            continue;
+          }
+          j++;
+          k = 2;
+        } else if (c === 10) k = 2;
+        else if (c === 32 || c === 9) {
+          for (let d; j < n && ((d = s.charCodeAt(j)) === 32 || d === 9); ) j++;
+          k = 1;
+        } else {
+          // the first character always belongs to the word, even a hyphen
+          for (; j < n; j++) {
+            const d = s.charCodeAt(j);
+            if (d === 32 || d === 9 || d === 10 || d === 13) break;
+            if (d === 45) {
+              j++;
+              break;
+            }
+          }
+          k = 0;
+        }
+        let t = s.slice(i, j);
+        if (k === 1 && t.includes('\t')) t = t.replace(/\t/g, ' ');
+        const prev = out[out.length - 1];
+        const g = k === 0 && i === 0 && prev !== undefined && prev.k === 0 && prev.t.charCodeAt(prev.t.length - 1) !== 45;
+        out.push({ r, t, w: k === 2 ? 0 : textW(r, t), k, g });
+        i = j;
+      }
     }
   }
   return (b.tok = out);
