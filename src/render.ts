@@ -7,7 +7,7 @@ import type { Face } from './face.ts';
 import { RTL } from './shape.ts';
 import { emitImg, fit, type Img } from './image.ts';
 import type { Env } from './core.ts';
-import { borders, layout, sides } from './layout.ts';
+import { borders, layout, restack, sides } from './layout.ts';
 import { Writer } from './pdf.ts';
 import { color, len } from './style.ts';
 import { all, latin1, num, pdfText, then, type P } from './util.ts';
@@ -90,9 +90,14 @@ const paginate = (page: Box, W: number, H: number): Box[] => {
   const B = borders(page.s);
   const bottom = H - P[2] - B[2];
   const out: Box[] = [];
+  // Children are laid out once. Later pages only move them up, except a
+  // piece split off at the break, which is new and gets its own layout.
+  let laid = false;
+  let fresh: Box | undefined;
   for (let guard = 0; guard < 10000; guard++) {
     const pg: Box = { ...page, c: [...before, ...rest, ...after] };
-    layout(pg, W);
+    if (laid && fresh) layout(fresh, fresh.w, undefined, W - P[1] - P[3] - B[1] - B[3]);
+    if (!laid || restack(pg, W) === undefined) layout(pg, W), (laid = true);
     let afterH = 0;
     for (const a of after) afterH += a.h + (len(a.s.marginTop, W) || 0) + (len(a.s.marginBottom, W) || 0);
     const kids = pg.c.slice(0, before.length + rest.length);
@@ -104,6 +109,7 @@ const paginate = (page: Box, W: number, H: number): Box[] => {
     }
     out.push({ ...page, c: [...head, ...after, ...pinned] });
     if (!tail.length) break;
+    fresh = kids.includes(tail[0]) ? undefined : tail[0];
     rest = tail;
   }
   return out;

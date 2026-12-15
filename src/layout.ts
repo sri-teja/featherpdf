@@ -434,6 +434,34 @@ const rowLine = (b: Box, kids: Box[], M: number[][], iw: number, ih: number | un
   return lineHt;
 };
 
+/**
+ * Re-place the children of a column box whose sizes are already known (as
+ * after a layout at the same width), and return the content height. For
+ * pagination: later pages reuse the first layout instead of redoing it.
+ * Returns undefined when the box isn't a plain column (then lay it out).
+ */
+export const restack = (b: Box, W: number): number | undefined => {
+  const s = b.s;
+  if (s.flexDirection && s.flexDirection !== 'column') return undefined;
+  const P = sides(s, 'padding', W);
+  const B = borders(s);
+  const iw = Math.max(0, W - P[1] - P[3] - B[1] - B[3]);
+  const gap = len(s.rowGap, iw) || 0;
+  let cy = P[0] + B[0];
+  let first = true;
+  for (const c of b.c) {
+    if (c.abs) continue;
+    const m = sides(c.s, 'margin', iw);
+    c.y = cy + m[0];
+    if (!first) c.y += gap;
+    first = false;
+    cy = c.y + c.h + m[2];
+    const cs = c.s;
+    if (cs.top !== undefined || cs.bottom !== undefined) c.y += len(cs.top, 0) ?? -(len(cs.bottom, 0) || 0);
+  }
+  return cy - P[0] - B[0];
+};
+
 const needsRelayout = (c: Box): boolean =>
   c.k === 'view' && ((c.s.justifyContent && c.s.justifyContent !== 'flex-start') || c.c.some((k) => k.s.flexGrow || k.abs || k.s.alignSelf));
 
