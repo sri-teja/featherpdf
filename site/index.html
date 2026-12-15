@@ -17,7 +17,7 @@
     <nav>
       <a href="#example">Example</a>
       <a href="#numbers">Numbers</a>
-      <a href="#phones">Phones</a>
+      <a href="#mobiles">Mobiles</a>
       <a href="#fonts">Fonts</a>
       <a href="#api">API</a>
       <a class="btn ink" href="https://github.com/sri-teja/featherpdf">GitHub</a>
@@ -38,7 +38,34 @@
     </div>
   </div>
   <div class="hero-art" aria-hidden="true">
-    <svg viewBox="0 0 64 64" class="big-feather"><path d="M50 9C36 10 23 19 19 34l5-2-7 12c12 1 26-6 31-17l-6 1 8-7c2-4 1-8 0-12Z" fill="#e4f222"/><path d="M47 14 19 44" stroke="#141414" stroke-width="1.4" stroke-linecap="round" fill="none"/><path d="M19 44 12 53" stroke="#141414" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>
+    <svg viewBox="50 26 280 326" class="hero-pdf">
+      <g class="sheet">
+        <path d="M78 40h170l42 42v248a10 10 0 0 1-10 10H78a10 10 0 0 1-10-10V50a10 10 0 0 1 10-10Z" fill="#fff" stroke="#e6e4de"/>
+        <path d="M248 40v32a10 10 0 0 0 10 10h32Z" fill="#eeeaff"/>
+        <rect x="92" y="62" width="38" height="14" rx="4" fill="#e4f222"/>
+        <rect x="92" y="96" width="128" height="10" rx="5" fill="#3a3272" opacity=".85"/>
+        <rect x="92" y="114" width="84" height="7" rx="3.5" fill="#938cb7"/>
+        <rect x="92" y="138" width="180" height="40" rx="7" fill="#e3eefa"/>
+        <rect x="102" y="150" width="70" height="6" rx="3" fill="#4380db"/>
+        <rect x="102" y="162" width="110" height="6" rx="3" fill="#9ebdea"/>
+        <g fill="#ebf6de"><rect x="92" y="192" width="180" height="14" rx="4"/><rect x="92" y="226" width="180" height="14" rx="4"/></g>
+        <g fill="#47682d" opacity=".55"><rect x="98" y="197" width="80" height="4" rx="2"/><rect x="98" y="214" width="96" height="4" rx="2"/><rect x="98" y="231" width="70" height="4" rx="2"/></g>
+        <g fill="#7f4a33" opacity=".6"><rect x="244" y="197" width="22" height="4" rx="2"/><rect x="238" y="214" width="28" height="4" rx="2"/><rect x="246" y="231" width="20" height="4" rx="2"/></g>
+        <rect x="92" y="256" width="180" height="1" fill="#e6e4de"/>
+        <rect x="200" y="266" width="72" height="16" rx="5" fill="#fdeee8"/>
+        <rect x="207" y="272" width="58" height="4" rx="2" fill="#7f4a33"/>
+        <path class="ink" pathLength="100" d="M94 306c8-10 13 6 20-2s10-9 15 0 9 2 14-4 9 4 14 3 6-8 12-6 6 8 12 4" fill="none" stroke="#8a6cf0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="236" y="322" width="36" height="8" rx="4" fill="#fbeaf2"/>
+        <text x="257" y="70" font-size="11" font-weight="700" fill="#3a3272" font-family="system-ui, sans-serif" text-anchor="middle">PDF</text>
+      </g>
+      <g class="quill">
+        <g transform="translate(141.4 126.1) scale(3.3)">
+          <path d="M50 9C36 10 23 19 19 34l5-2-7 12c12 1 26-6 31-17l-6 1 8-7c2-4 1-8 0-12Z" fill="#e4f222"/>
+          <path d="M47 14 19 44" stroke="#5b8ff6" stroke-width=".7" stroke-linecap="round" fill="none"/>
+          <path d="M19 44 12 53" stroke="#5b8ff6" stroke-width=".9" stroke-linecap="round" fill="none"/>
+        </g>
+      </g>
+    </svg>
     <div class="scale">
       <div class="pan"><b>22 KB</b><span>featherpdf</span></div>
       <div class="pan heavy"><b>464 KB</b><span>react-pdf</span></div>
@@ -146,7 +173,7 @@ const buf = await renderToBuffer(&lt;Report /&gt;);</code></pre>
   <h2>Where the kilobytes go</h2>
   <p class="sub">Every saving is automatic. Output is deterministic: the same input gives the same bytes.</p>
   <div class="tiles">
-    <div class="tile sky"><h3>Images sized to print</h3><p>Downsampled to 300 DPI of the size they're drawn at. A 4000 px phone photo shown 6 cm wide becomes about 700 px.</p></div>
+    <div class="tile sky"><h3>Images sized to print</h3><p>Downsampled to 300 DPI of the size they're drawn at. A 4000 px mobile photo shown 6 cm wide becomes about 700 px.</p></div>
     <div class="tile peach"><h3>JPEGs copied, not re-encoded</h3><p>Small-enough JPEGs go in byte for byte, minus EXIF, XMP, colour profiles, thumbnails and comments.</p></div>
     <div class="tile mint"><h3>Opaque PNGs untouched</h3><p>PDF reads PNG's compressed rows directly. Transparent PNGs split once; an all-opaque alpha is dropped, grey stays one channel.</p></div>
     <div class="tile rose"><h3>Each image stored once</h3><p>A logo on every page is stored once, and prepared images are cached across renders.</p></div>
@@ -155,15 +182,15 @@ const buf = await renderToBuffer(&lt;Report /&gt;);</code></pre>
   </div>
 </section>
 
-<section id="phones" class="wrap block split">
+<section id="mobiles" class="wrap block split">
   <div>
-    <h2>Previews that work on phones</h2>
-    <p class="sub">Phone browsers won't show a PDF inline. <code>&lt;PDFViewer&gt;</code> uses the browser's viewer on desktop and draws the pages itself on phones, from the same layout and fonts, so every line breaks in the same place as the PDF.</p>
+    <h2>Previews that work on mobiles</h2>
+    <p class="sub">Mobile browsers won't show a PDF inline. <code>&lt;PDFViewer&gt;</code> uses the browser's viewer on desktop and draws the pages itself on mobiles, from the same layout and fonts, so every line breaks in the same place as the PDF.</p>
     <ul class="checks">
       <li>Toolbar: thumbnails, page jump, zoom, fit to width or page, rotate, two-page view, download, print, document properties</li>
       <li>Selectable, copyable, searchable text and clickable links</li>
       <li>Only pages near the view are drawn: a 46-page document opens in about 45 ms and zooms in about 15 ms</li>
-      <li>Print works on phones too, at print resolution</li>
+      <li>Print works on mobiles too, at print resolution</li>
       <li>8 KB gzipped, loaded only when a preview is shown</li>
     </ul>
   </div>
