@@ -113,26 +113,48 @@ export const unfilter = (raw: Uint8Array, h: number, stride: number, bpp: number
 /** Pick None/Sub/Up per row (smallest sum of residuals), PNG-style, then deflate. */
 const pack = (px: Uint8Array, h: number, stride: number, bpp: number, deflate: Deflate): P<Uint8Array> => {
   const out = new Uint8Array(h * (stride + 1));
+  const lead = Math.min(bpp, stride);
   for (let y = 0; y < h; y++) {
     const r = y * stride;
+    const u = r - stride; // the row above
     let s0 = 0;
     let s1 = 0;
     let s2 = 0;
-    for (let x = 0; x < stride; x++) {
+    // |residual| as a signed byte: v < 128 ? v : 256 - v
+    for (let x = 0; x < lead; x++) {
       const v = px[r + x];
-      s0 += v < 128 ? v : 256 - v;
-      const d1 = (v - (x >= bpp ? px[r + x - bpp] : 0)) & 255;
-      s1 += d1 < 128 ? d1 : 256 - d1;
-      const d2 = (v - (y ? px[r - stride + x] : 0)) & 255;
+      const a = v < 128 ? v : 256 - v;
+      s0 += a;
+      s1 += a;
+      const d2 = y ? (v - px[u + x]) & 255 : v;
       s2 += d2 < 128 ? d2 : 256 - d2;
     }
+    if (y)
+      for (let x = lead; x < stride; x++) {
+        const v = px[r + x];
+        s0 += v < 128 ? v : 256 - v;
+        const d1 = (v - px[r + x - bpp]) & 255;
+        s1 += d1 < 128 ? d1 : 256 - d1;
+        const d2 = (v - px[u + x]) & 255;
+        s2 += d2 < 128 ? d2 : 256 - d2;
+      }
+    else
+      for (let x = lead; x < stride; x++) {
+        const v = px[r + x];
+        const a = v < 128 ? v : 256 - v;
+        s0 += a;
+        s2 += a;
+        const d1 = (v - px[r + x - bpp]) & 255;
+        s1 += d1 < 128 ? d1 : 256 - d1;
+      }
     const f = s0 <= s1 && s0 <= s2 ? 0 : s1 <= s2 ? 1 : 2;
-    const o = y * (stride + 1);
-    out[o] = f;
-    for (let x = 0; x < stride; x++) {
-      const v = px[r + x];
-      out[o + 1 + x] = f === 0 ? v : f === 1 ? v - (x >= bpp ? px[r + x - bpp] : 0) : v - (y ? px[r - stride + x] : 0);
-    }
+    const o = y * (stride + 1) + 1;
+    out[o - 1] = f;
+    if (f === 0 || (f === 2 && !y)) out.set(px.subarray(r, r + stride), o);
+    else if (f === 1) {
+      for (let x = 0; x < lead; x++) out[o + x] = px[r + x];
+      for (let x = lead; x < stride; x++) out[o + x] = px[r + x] - px[r + x - bpp];
+    } else for (let x = 0; x < stride; x++) out[o + x] = px[r + x] - px[u + x];
   }
   return deflate(out);
 };
