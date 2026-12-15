@@ -76,7 +76,7 @@ const CanvasView = ({ doc, width, height, style, filename, showToolbar, ...rest 
     if (first.current) return void (first.current = false);
     view.current?.then((v) => v?.update(doc));
   }, [doc]);
-  return h('div', { ...rest, ref, role: 'document', style: { width, height, background: '#e8e8e8', ...style } });
+  return h('div', { ...rest, ref, role: 'document', style: { width, height, background: '#282828', ...style } });
 };
 
 /**

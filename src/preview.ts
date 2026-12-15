@@ -367,38 +367,39 @@ const LAYER = 2; // CSS px per point that text layers are built at
 const GAP = 12;
 
 const BAR_STYLE =
-  '.fpdf-v{position:relative;display:flex;flex-direction:column;overflow:hidden;font:13px/1.2 system-ui,sans-serif;color:#333}' +
-  '.fpdf-bar{position:relative;display:flex;align-items:center;gap:2px;height:40px;padding:0 6px;flex:none;background:#fff;border-bottom:1px solid #ddd;font-variant-numeric:tabular-nums;user-select:none;-webkit-user-select:none}' +
-  '.fpdf-v button{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:6px;background:none;color:inherit;cursor:pointer;flex:none;font:inherit}' +
-  '.fpdf-v button:hover{background:#f0f0f0}.fpdf-v button:disabled{opacity:.4;cursor:default;background:none}' +
-  '.fpdf-v button:focus-visible,.fpdf-v input:focus-visible{outline:2px solid #2563eb;outline-offset:-2px}' +
-  '.fpdf-v svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}' +
-  '.fpdf-bar .z{min-width:44px;text-align:center}.fpdf-bar .sp{flex:1;min-width:4px}.fpdf-bar .sep{width:1px;height:20px;background:#ddd;margin:0 6px;flex:none}' +
-  '.fpdf-bar .name{margin-left:4px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}' +
+  '.fpdf-v{position:relative;display:flex;flex-direction:column;overflow:hidden;font:13px/1.2 system-ui,sans-serif;color:#f1f3f4;background:#282828;color-scheme:dark}' +
+  '.fpdf-bar{position:relative;display:flex;align-items:center;gap:2px;height:52px;padding:0 12px;flex:none;background:#323639;box-shadow:0 2px 5px #0005;z-index:1;font-variant-numeric:tabular-nums;user-select:none;-webkit-user-select:none}' +
+  '.fpdf-v button{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:50%;background:none;color:inherit;cursor:pointer;flex:none;font:inherit}' +
+  '.fpdf-v button:hover{background:#ffffff1f}.fpdf-v button:disabled{opacity:.4;cursor:default;background:none}' +
+  '.fpdf-v button:focus-visible,.fpdf-v input:focus-visible{outline:2px solid #8ab4f8;outline-offset:-2px}' +
+  '.fpdf-v svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}' +
+  '.fpdf-bar .z{min-width:46px;line-height:24px;text-align:center;background:#202124;border-radius:3px}.fpdf-bar .sp{flex:1;min-width:4px}.fpdf-bar .sep{width:1px;height:20px;background:#ffffff40;margin:0 6px;flex:none}' +
+  '.fpdf-bar .name{margin-left:10px;max-width:30%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}' +
   '.fpdf-bar .pg{display:flex;align-items:center;gap:4px;flex:none}' +
-  '.fpdf-bar input{width:3ch;box-sizing:content-box;height:22px;padding:0 4px;border:1px solid #ccc;border-radius:4px;text-align:center;font:inherit;color:inherit;background:#fff}' +
+  '.fpdf-bar input{width:3ch;box-sizing:content-box;height:22px;padding:0 4px;border:0;border-radius:3px;text-align:center;font:inherit;color:inherit;background:#202124}' +
+  '.fpdf-narrow .fpdf-bar{height:44px;padding:0 4px;gap:0;overflow-x:auto}.fpdf-narrow .fpdf-bar button{width:28px}' +
   '.fpdf-narrow .wide{display:none!important}' +
   '.fpdf-body{position:relative;display:flex;flex:1;min-height:0}' +
-  '.fpdf-scroll{position:relative;flex:1;min-width:0;overflow:auto;scrollbar-gutter:stable;outline:none;background:#e8e8e8}' +
+  '.fpdf-scroll{position:relative;flex:1;min-width:0;overflow:auto;scrollbar-gutter:stable;outline:none;background:#282828}' +
   '.fpdf-sheet{width:max-content;min-width:100%;padding:12px;box-sizing:border-box}' +
   '.fpdf-row{display:flex;justify-content:center;gap:12px;margin-bottom:12px}' +
-  '.fpdf-pg{position:relative;flex:none;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2)}.fpdf-sheet>.fpdf-pg{margin:0 auto 12px}' +
+  '.fpdf-pg{position:relative;flex:none;background:#fff;color:#000;box-shadow:0 2px 6px #0008}.fpdf-sheet>.fpdf-pg{margin:0 auto 12px}' +
   // pages off screen skip layout and paint (they stay findable)
   '.fpdf-sheet .fpdf-pg{content-visibility:auto}' +
   '.fpdf-pg>div{position:absolute;left:0;top:0;transform-origin:0 0}' +
-  '.fpdf-side{flex:none;width:0;overflow:auto;background:#f7f7f7;border-right:1px solid #ddd;visibility:hidden}' +
+  '.fpdf-side{flex:none;width:0;overflow:auto;background:#323639;border-right:1px solid #202124;visibility:hidden}' +
   '.fpdf-side.open{width:152px;visibility:visible}' +
   '.fpdf-narrow .fpdf-side.open{position:absolute;z-index:3;top:0;bottom:0;left:0;box-shadow:2px 0 8px rgba(0,0,0,.2)}' +
   '.fpdf-side button{display:block;width:auto;height:auto;margin:12px auto;padding:4px;text-align:center}' +
-  '.fpdf-side .fpdf-pg{margin:0 auto 4px;pointer-events:none}.fpdf-side .on .fpdf-pg{outline:3px solid #2563eb}' +
-  '.fpdf-menu{position:absolute;z-index:4;top:38px;right:6px;min-width:220px;padding:4px 0;background:#fff;border:1px solid #ddd;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.15)}' +
+  '.fpdf-side .fpdf-pg{margin:0 auto 4px;pointer-events:none}.fpdf-side .on .fpdf-pg{outline:3px solid #8ab4f8}' +
+  '.fpdf-menu{position:absolute;z-index:4;top:46px;right:6px;min-width:220px;padding:4px 0;background:#35363a;border:1px solid #555;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.15)}' +
   '.fpdf-menu button{display:flex;width:100%;height:34px;padding:0 14px;gap:10px;justify-content:flex-start;align-items:center;border-radius:0;text-align:left;white-space:nowrap}' +
   '.fpdf-menu .ck{width:16px;text-align:center}' +
   '.fpdf-dlg{position:absolute;z-index:5;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.35)}' +
-  '.fpdf-dlg>div{width:min(420px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;box-sizing:border-box;padding:20px;background:#fff;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.25)}' +
+  '.fpdf-dlg>div{width:min(420px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;box-sizing:border-box;padding:20px;background:#35363a;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.25)}' +
   '.fpdf-dlg h2{margin:0 0 12px;font-size:16px;font-weight:600}.fpdf-dlg table{width:100%;border-collapse:collapse}' +
-  '.fpdf-dlg th{padding:5px 12px 5px 0;color:#666;font-weight:400;text-align:left;vertical-align:top;white-space:nowrap}.fpdf-dlg td{padding:5px 0;word-break:break-word}' +
-  '.fpdf-dlg .ok{width:auto;height:32px;margin:16px 0 0 auto;padding:0 16px;background:#f0f0f0}';
+  '.fpdf-dlg th{padding:5px 12px 5px 0;color:#bdc1c6;font-weight:400;text-align:left;vertical-align:top;white-space:nowrap}.fpdf-dlg td{padding:5px 0;word-break:break-word}' +
+  '.fpdf-dlg .ok{width:auto;height:32px;margin:16px 0 0 auto;padding:0 16px;background:#8ab4f8;color:#202124;border-radius:16px}';
 
 const el_ = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
