@@ -12,3 +12,16 @@ for (const b of document.querySelectorAll('[data-copy]')) {
     setTimeout(() => (b.textContent = 'Copy'), 1500);
   });
 }
+
+const stars = document.querySelector('.stars');
+if (stars) {
+  fetch('https://api.github.com/repos/sri-teja/featherpdf', { credentials: 'omit' })
+    .then(response => response.ok ? response.json() : null)
+    .then(repo => {
+      if (!Number.isInteger(repo?.stargazers_count)) return;
+      const count = repo.stargazers_count.toLocaleString();
+      stars.textContent = '★ ' + count;
+      stars.parentElement.setAttribute('aria-label', 'GitHub, ' + count + ' stars');
+    })
+    .catch(() => {}); // Keep the repository link usable offline.
+}
