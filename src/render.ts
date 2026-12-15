@@ -36,7 +36,8 @@ const isRow = (b: Box) => String(b.s.flexDirection || 'column').startsWith('row'
 /** Split a box so its first part ends at `avail` (measured from its top). */
 const splitBox = (b: Box, avail: number): [Box | null, Box | null] => {
   if (b.fixed || !b.wrap || b.k === 'img' || b.abs || b.s.height !== undefined) return [null, b];
-  if (isRow(b) && (b.s.flexWrap !== 'wrap' || b.s.flexDirection === 'row-reverse')) return [null, b];
+  // A single cell can continue vertically without separating sibling columns.
+  if (isRow(b) && b.c.length > 1 && (b.s.flexWrap !== 'wrap' || b.s.flexDirection === 'row-reverse')) return [null, b];
   const P = sides(b.s, 'padding', 0);
   const B = borders(b.s);
   if (b.k === 'text') {
@@ -50,7 +51,11 @@ const splitBox = (b: Box, avail: number): [Box | null, Box | null] => {
     if (k < orphans || k <= 0) return [null, b];
     return [frag(b, lines.slice(0, k)), frag(b, lines.slice(k))];
   }
-  const [head, tail] = splitKids(b.c, avail - P[2] - B[2], isRow(b));
+  // Intermediate fragments have no bottom edge. Reserve it only if all
+  // children would fit and the final padding or border would overflow.
+  let [head, tail] = splitKids(b.c, avail, isRow(b));
+  if (!tail.length && P[2] + B[2] > 0)
+    [head, tail] = splitKids(b.c, avail - P[2] - B[2], isRow(b));
   if (!head.some((c) => !c.abs && !c.fixed)) return [null, b];
   if (!tail.length) return [{ ...b, c: head }, null];
   tail.unshift(...head.filter(c => c.fixed && !c.abs));

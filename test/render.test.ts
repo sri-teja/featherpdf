@@ -187,3 +187,18 @@ test('initially empty class components can produce an image on synchronous mount
   assert.match(result.all, /\/Subtype\s*\/Image/);
   assert.equal(unmounted, 1);
 });
+
+test('only the last fragment reserves the bottom padding and border', () => {
+  const block = (height: number) => h(View, { style: { height } });
+  const table = h(View, { style: { paddingBottom: 4, borderBottomWidth: 2 } }, block(50), block(49), block(60));
+  assert.equal(parse(renderSync(h(Document, null, h(Page, { size: [200, 100] }, table)))).pages, 2);
+  const final = h(View, { style: { paddingBottom: 4 } }, block(50), block(49));
+  assert.equal(parse(renderSync(h(Document, null, h(Page, { size: [200, 100] }, final)))).pages, 2);
+});
+
+test('a single cell row can split between stacked details', () => {
+  const block = (height: number) => h(View, { style: { height } });
+  const row = h(View, { style: { flexDirection: 'row' } }, h(View, null, block(25), block(30)));
+  const page = h(Page, { size: [200, 100] }, block(70), row, block(65));
+  assert.equal(parse(renderSync(h(Document, null, page))).pages, 2);
+});
