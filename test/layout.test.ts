@@ -38,3 +38,42 @@ test('auto left margin right-aligns an intrinsic row', () => {
   layout(box, 500);
   assert.equal(box.c[0].x, 440);
 });
+
+test('wrapped table paginates whole flex lines and repeats its nested header', () => {
+  const cell = (label: string, height: number) =>
+    h(Text, { style: { width: '50%', height, fontSize: 8 } }, label);
+  const table = h(View, { style: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 8 } },
+    h(Text, { fixed: true, style: { width: '100%', height: 12, fontSize: 8 } }, 'HEAD'),
+    ...Array.from({ length: 5 }, (_, i) => [cell('L' + i, 10), cell('R' + i, 20)]));
+  const result = parse(renderSync(h(Document, null, h(Page, { size: [160, 60] }, table))));
+  assert.equal(result.pages, 3);
+  assert.deepEqual(result.all.match(/HEAD|[LR][0-4]/g),
+    ['HEAD', 'L0', 'R0', 'L1', 'R1', 'HEAD', 'L2', 'R2', 'L3', 'R3', 'HEAD', 'L4', 'R4']);
+});
+
+test('auto width bank columns give nested percentage cells nonzero width', () => {
+  const box = new Ctx().box('view', {
+    style: { flexDirection: 'row' },
+    children: [
+      h(View, { style: { width: 100 } }),
+      h(View, null, h(View, { style: { flexDirection: 'row' } },
+        h(View, { style: { width: '35%' } }), h(View, { style: { width: '65%' } }))),
+    ],
+  }, {})!;
+  layout(box, 300);
+  assert.equal(box.c[1].w, 225);
+  assert.equal(box.c[1].c[0].c[0].w, 78.75);
+});
+
+test('nested views inside text preserve inline labels and skip hidden content', () => {
+  const result = parse(renderSync(h(Document, null, h(Page, null, h(Text, null,
+    h(View, null, h(Text, null, 'Supply')), h(View, { style: { display: 'none' } }, 'hidden'))))));
+  assert.match(result.all, /Supply/);
+  assert.doesNotMatch(result.all, /hidden/);
+});
+
+test('a trailing newline ends the last line without adding an extra one', () => {
+  const pdf = (s: string) => renderSync(h(Document, null, h(Page, null, h(Text, null, s), h(Text, null, 'next'))));
+  assert.deepEqual(pdf('Label\n'), pdf('Label'));
+  assert.notDeepEqual(pdf('Label\n\n'), pdf('Label'));
+});

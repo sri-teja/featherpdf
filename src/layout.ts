@@ -215,7 +215,8 @@ const wrap = (b: Box, max: number): Line[] => {
       if (piece) word({ r: tk.r, t: piece, w: textW(tk.r, piece), k: 0 });
     } else word(tk);
   }
-  if (cur.length || !lines.length || toks[toks.length - 1]?.k === 2) push(true);
+  // A newline already flushed the preceding line, including an explicit blank line.
+  if (cur.length || !lines.length) push(true);
   const ml = b.p.maxLines;
   if (!ml || lines.length <= ml) return lines;
   const out = lines.slice(0, ml);
@@ -266,7 +267,14 @@ export const maxContent = (b: Box, ref = 0): number => {
       for (const k of b.c) {
         if (k.abs) continue;
         const m = sides(k.s, 'margin', 0);
-        const kw = maxContent(k, Math.max(0, ref - P[1] - P[3] - B[1] - B[3])) + m[1] + m[3];
+        const inner = Math.max(0, ref - P[1] - P[3] - B[1] - B[3]);
+        let kw = maxContent(k, inner) + m[1] + m[3];
+        // A fractional label in a shrink-to-fit column can wrap after the
+        // column shrinks. Reserve its natural width when the parent has room.
+        if (!row && inner && k.k === 'text' && typeof k.s.width === 'object' && k.s.width.p > 0) {
+          const natural = maxContent({ ...k, mc: undefined, s: { ...k.s, width: undefined } });
+          kw = Math.max(kw, Math.min(inner, natural / k.s.width.p));
+        }
         c = row ? c + kw : Math.max(c, kw);
         n++;
       }
@@ -418,6 +426,7 @@ const flow = (b: Box, iw: number, ih: number | undefined, ox: number, oy: number
     });
     let y = 0;
     lines.forEach((ix, k) => {
+      for (const i of ix) kids[i].flexLine = k;
       y += (k ? rg : 0) + rowLine(b, ix.map((i) => kids[i]), ix.map((i) => M[i]), iw, lines.length === 1 ? ih : undefined, ox, oy + y, gap, al, ix.map((i) => bases[i]));
     });
     return ih !== undefined ? Math.max(y, ih) : y;
@@ -428,7 +437,9 @@ const flow = (b: Box, iw: number, ih: number | undefined, ox: number, oy: number
 const rowLine = (b: Box, kids: Box[], M: number[][], iw: number, ih: number | undefined, ox: number, oy: number, gap: number, al: (c: Box) => string, bases?: number[]): number => {
   const jc = b.s.justifyContent || 'flex-start';
   const n = kids.length;
-  const size = bases ?? kids.map((c) => len(c.s.flexBasis, iw) ?? explicitW(c, iw) ?? maxContent(c));
+  // Intrinsic columns resolve percentage descendants against the container
+  // before flex shrink distributes negative space across siblings.
+  const size = bases ?? kids.map((c) => len(c.s.flexBasis, iw) ?? explicitW(c, iw) ?? maxContent(c, iw));
   let used = gap * Math.max(0, n - 1);
   kids.forEach((c, i) => (used += size[i] + M[i][1] + M[i][3]));
   let free = iw - used;

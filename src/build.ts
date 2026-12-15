@@ -50,6 +50,7 @@ export interface Box {
   wrap: boolean;
   abs: boolean;
   mc?: number;
+  flexLine?: number;
   x: number;
   y: number;
   w: number;
@@ -73,6 +74,30 @@ const call = (f: () => unknown) => (hook ? hook(f) : f());
 type OnEl = (type: string, props: Record<string, any>) => void;
 type OnStr = (s: string) => void;
 
+// Some class components return null until they synchronously create an image
+// on mount. Capture that initial state change without starting a React root.
+function renderClass(Type: any, props: any) {
+  const instance = new Type(props);
+  const initial = instance.render();
+  if (initial != null || !instance.componentDidMount) return initial;
+  let dirty = false;
+  const original = instance.setState;
+  instance.setState = (update: any) => {
+    const patch = typeof update === 'function' ? update(instance.state, props) : update;
+    if (patch != null) {
+      instance.state = { ...instance.state, ...patch };
+      dirty = true;
+    }
+  };
+  try {
+    instance.componentDidMount();
+    return dirty ? instance.render() : initial;
+  } finally {
+    instance.setState = original;
+    instance.componentWillUnmount?.();
+  }
+}
+
 /** Walk elements, calling components, until host elements and strings remain. */
 export const walk = (el: any, onEl: OnEl, onStr: OnStr): void => {
   if (el == null || typeof el === 'boolean') return;
@@ -87,7 +112,7 @@ export const walk = (el: any, onEl: OnEl, onStr: OnStr): void => {
   if (typeof t === 'string') return onEl(t, p);
   if (t === FRAG) return walk(p.children, onEl, onStr);
   if (typeof t === 'function')
-    return walk(call(() => (t.prototype && t.prototype.isReactComponent ? new t(p).render() : t(p))), onEl, onStr);
+    return walk(call(() => (t.prototype && t.prototype.isReactComponent ? renderClass(t, p) : t(p))), onEl, onStr);
   const tt = t && t.$$typeof;
   if (tt === MEMO) return walk({ type: t.type, props: p }, onEl, onStr);
   if (tt === FWD) return walk(call(() => t.render(p, p.ref ?? el.ref ?? null)), onEl, onStr);
@@ -173,8 +198,10 @@ export class Ctx {
       children,
       (t, p) => {
         const k = t.toLowerCase();
-        if (k === 'text') this.runs(out, p.children, { ...s, ...flat(p.style, {}, this.pageWidth) }, href);
-        else if (k === 'link') this.runs(out, p.children, { ...s, ...LINK, ...flat(p.style, {}, this.pageWidth) }, p.src ?? p.href);
+        if (k === 'text' || k === 'view') {
+          const style = flat(p.style, {}, this.pageWidth);
+          if (style.display !== 'none') this.runs(out, p.children, { ...s, ...style }, href);
+        } else if (k === 'link') this.runs(out, p.children, { ...s, ...LINK, ...flat(p.style, {}, this.pageWidth) }, p.src ?? p.href);
       },
       (str) => { if (str.length) out.push(this.run(str, s, href)); },
     );

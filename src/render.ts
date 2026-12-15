@@ -35,7 +35,8 @@ const isRow = (b: Box) => String(b.s.flexDirection || 'column').startsWith('row'
 
 /** Split a box so its first part ends at `avail` (measured from its top). */
 const splitBox = (b: Box, avail: number): [Box | null, Box | null] => {
-  if (b.fixed || !b.wrap || b.k === 'img' || b.abs || (b.k === 'view' && isRow(b)) || b.s.height !== undefined) return [null, b];
+  if (b.fixed || !b.wrap || b.k === 'img' || b.abs || b.s.height !== undefined) return [null, b];
+  if (isRow(b) && (b.s.flexWrap !== 'wrap' || b.s.flexDirection === 'row-reverse')) return [null, b];
   const P = sides(b.s, 'padding', 0);
   const B = borders(b.s);
   if (b.k === 'text') {
@@ -49,19 +50,38 @@ const splitBox = (b: Box, avail: number): [Box | null, Box | null] => {
     if (k < orphans || k <= 0) return [null, b];
     return [frag(b, lines.slice(0, k)), frag(b, lines.slice(k))];
   }
-  const [head, tail] = splitKids(b.c, avail - P[2] - B[2]);
-  if (!head.some((c) => !c.abs)) return [null, b];
-  return [{ ...b, c: head }, tail.length ? { ...b, c: tail.filter((c) => !c.abs) } : null];
+  const [head, tail] = splitKids(b.c, avail - P[2] - B[2], isRow(b));
+  if (!head.some((c) => !c.abs && !c.fixed)) return [null, b];
+  if (!tail.length) return [{ ...b, c: head }, null];
+  tail.unshift(...head.filter(c => c.fixed && !c.abs));
+  // Only the outside edges of a split box retain spacing and borders.
+  return [
+    { ...b, c: head, s: { ...b.s, marginBottom: 0, paddingBottom: 0, borderBottomWidth: 0 } },
+    { ...b, c: tail.filter(c => !c.abs), s: { ...b.s, marginTop: 0, paddingTop: 0, borderTopWidth: 0 }, mc: undefined },
+  ];
 };
 
 const frag = (b: Box, lines: Line[]): Box => ({ ...b, lines, pre: true });
 
 /** Children that fit above `limit` (in the parent's coordinates), and the rest. */
-const splitKids = (kids: Box[], limit: number): [Box[], Box[]] => {
+const splitKids = (kids: Box[], limit: number, wrapped = false): [Box[], Box[]] => {
   let placed = false;
   for (let i = 0; i < kids.length; i++) {
     const c = kids[i];
     if (c.abs) continue;
+    // Keep adjacent cells on the same flex line together. A full-width
+    // child on a line of its own can still split recursively.
+    if (wrapped && c.flexLine !== undefined) {
+      let end = i + 1;
+      while (end < kids.length && kids[end].flexLine === c.flexLine) end++;
+      if (end > i + 1) {
+        if (kids.slice(i, end).some(cell => cell.y + cell.h > limit + 1e-6 || (cell.brk && placed)))
+          return [kids.slice(0, i), kids.slice(i)];
+        placed = true;
+        i = end - 1;
+        continue;
+      }
+    }
     if (c.brk && placed) return [kids.slice(0, i), kids.slice(i)];
     if (c.y + c.h > limit + 1e-6) {
       const [h, t] = splitBox(c, limit - c.y);

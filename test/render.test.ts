@@ -172,3 +172,18 @@ test('sendPdf sets type, length and filename, and titles the document', async ()
   assert.match(String(headers['Content-Disposition']), /^inline; filename="Order 42.pdf"/);
   assert.match(parse(body!).all, /\/Title\(Order 42\)/);
 });
+
+test('initially empty class components can produce an image on synchronous mount', () => {
+  let unmounted = 0;
+  class Code extends React.Component {
+    state = { ready: false };
+    componentDidMount() { this.setState({ ready: true }); }
+    componentWillUnmount() { unmounted++; }
+    render() {
+      return this.state.ready ? h(Image, { src: png(8, 8, 3, (x) => [x * 20, 0, 0]) }) : null;
+    }
+  }
+  const result = parse(renderSync(h(Document, null, h(Page, null, h(Code, null)))));
+  assert.match(result.all, /\/Subtype\s*\/Image/);
+  assert.equal(unmounted, 1);
+});
