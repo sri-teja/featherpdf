@@ -127,3 +127,28 @@ test('a thin bottom rule is painted after the adjoining background', () => {
     h(View, { style: { height: 30, backgroundColor: 'white' } })))));
   assert.match(result.all, /100 30 re\nf[\s\S]*0 45\.25 m 100 45\.25 l S/);
 });
+
+test('split rows keep both column borders down to the bottom margin', () => {
+  const cell = (...children: any[]) => h(View, { style: { width: '50%', borderRightWidth: 1 } }, ...children);
+  const line = (title: string, height: number) => h(Text, { style: { fontSize: 8, height } }, title);
+  const row = h(View, { style: { flexDirection: 'row' } },
+    cell(line('Notes', 15)), cell(line('Company', 20), line('Signature', 45)));
+  const result = parse(renderSync(h(Document, null, h(Page, { size: [200, 100], style: { paddingBottom: 10 } },
+    line('Table', 40), row))));
+  assert.equal(result.pages, 2);
+  assert.equal(result.all.match(/ 10 1 50 re/g)?.length, 2);
+});
+
+test('bottom padding can continue without moving a description that fits', () => {
+  const line = (title: string, height: number) => h(Text, { style: { fontSize: 8, height } }, title);
+  const row = h(View, { style: { flexDirection: 'row' } },
+    h(View, { style: { width: '50%', paddingBottom: 5 } }, line('Batch', 12), line('Description', 26)),
+    h(View, { style: { width: '50%' } }));
+  const result = parse(renderSync(h(Document, null, h(Page, { size: [200, 100] },
+    line('Header', 60), row, line('Next', 20)))));
+  const pages = Array.from(result.streams.values(), s => s.toString('latin1')).filter(s => s.includes('BT'));
+  assert.equal(pages.length, 2);
+  assert.match(pages[0], /Description/);
+  assert.doesNotMatch(pages[1], /Description/);
+  assert.match(pages[1], /Next/);
+});

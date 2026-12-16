@@ -39,7 +39,7 @@ const continuation = (b: Box): Box => ({
 });
 
 /** Split a box so its first part ends at `avail` (measured from its top). */
-const splitBox = (b: Box, avail: number): [Box | null, Box | null] => {
+const splitBox = (b: Box, avail: number, followed = false): [Box | null, Box | null] => {
   if (b.fixed || !b.wrap || b.k === 'img' || b.abs || b.s.height !== undefined) return [null, b];
   if (isRow(b) && b.c.length > 1 && (b.s.flexWrap !== 'wrap' || b.s.flexDirection === 'row-reverse')) {
     // Split stacked content independently in each column. Keep a blank
@@ -51,16 +51,24 @@ const splitBox = (b: Box, avail: number): [Box | null, Box | null] => {
     for (const c of b.c) {
       const room = avail - c.y;
       const empty = c.k === 'text' || c.c.every(k => k.k === 'text' && !k.runs?.some(r => r.t.trim()));
-      const [first, rest] = empty ? [null, null] : c.h <= room ? [c, null] : splitBox(c, room);
+      // A stretched cell may overflow only because of its bottom inset.
+      // Keep its content here and carry the closing edge onto the next page.
+      const insetOnly = followed && !empty && c.wrap && c.s.height === undefined && c.h > room &&
+        c.c.every(k => k.y + k.h <= room + 1e-6) &&
+        c.h - room <= sides(c.s, 'padding', c.w)[2] + borders(c.s)[2] + 1e-6;
+      const [first, rest] = empty ? [null, null] : c.h <= room ? [c, null]
+        : insetOnly ? [c, continuation({ ...c, c: [] })] : splitBox(c, room);
       if (first) placed = true;
       if (rest) pending = true;
+      // The final drawing pass lays out each page again from styles. Keep
+      // the fragment height even when the remaining content is short.
       head.push({ ...(first || c), h: room, c: first?.c || [],
-        s: { ...c.s, borderBottomWidth: 0, paddingBottom: 0 } });
+        s: { ...c.s, height: room, borderBottomWidth: 0, paddingBottom: 0 } });
       tail.push(rest || continuation({ ...c, c: [] }));
     }
     if (!placed || !pending) return [null, b];
     return [
-      { ...b, h: avail, s: { ...b.s, borderBottomWidth: 0 }, c: head },
+      { ...b, h: avail, s: { ...b.s, height: avail, borderBottomWidth: 0 }, c: head },
       continuation({ ...b, c: tail }),
     ];
   }
@@ -126,9 +134,9 @@ const splitKids = (kids: Box[], limit: number, wrapped = false): [Box[], Box[]] 
     }
     if (c.brk && placed) return [kids.slice(0, i), kids.slice(i)];
     if (c.y + c.h > limit + 1e-6) {
-      const [h, t] = splitBox(c, limit - c.y);
       const head = kids.slice(0, i);
       const rest = kids.slice(i + 1).filter((k) => !k.abs);
+      const [h, t] = splitBox(c, limit - c.y, rest.some(k => !k.fixed));
       if (h) head.push(h);
       return [head, t ? [t, ...rest] : h ? rest : [c, ...rest]];
     }
