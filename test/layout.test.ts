@@ -97,3 +97,33 @@ test('a detail row continues across pages with borders on empty sibling cells', 
   assert.deepEqual(result.all.match(/Batch|Description/g), ['Batch', 'Description']);
   assert.equal(result.all.match(/ 0?\.5 (40|30) re/g)?.length, 4);
 });
+
+test('split columns retain notes above a signature that continues on the next page', () => {
+  const column = (...children: any[]) => h(View, { style: { width: '50%' } }, ...children);
+  const label = (text: string, height: number) => h(Text, { style: { height, fontSize: 8 } }, text);
+  const result = parse(renderSync(h(Document, null, h(Page, { size: [180, 100] },
+    label('Bank', 60),
+    h(View, { style: { flexDirection: 'row' } },
+      column(label('Notes', 20), label('Terms', 25)),
+      column(label('Company', 20), label('Signature', 50)))))));
+  const pages = Array.from(result.streams.values(), s => s.toString('latin1')).filter(s => s.includes('BT'));
+  assert.equal(pages.length, 2);
+  assert.deepEqual(pages[0].match(/Bank|Notes|Terms|Company|Signature/g), ['Bank', 'Notes', 'Company']);
+  assert.deepEqual(pages[1].match(/Bank|Notes|Terms|Company|Signature/g), ['Terms', 'Signature']);
+});
+
+test('fixed bottom divider closes every fragment after the last visible row', () => {
+  const row = () => h(View, { wrap: false, style: { height: 30 } });
+  const result = parse(renderSync(h(Document, null, h(Page, { size: [100, 70] },
+    h(View, null, row(), row(), row(), h(View, { fixed: true, style: { borderBottomWidth: 0.5 } }))))));
+  assert.equal(result.pages, 2);
+  assert.match(result.all, /0 9.75 m 100 9.75 l S/);
+  assert.match(result.all, /0 39.75 m 100 39.75 l S/);
+});
+
+test('a thin bottom rule is painted after the adjoining background', () => {
+  const result = parse(renderSync(h(Document, null, h(Page, { size: [100, 70] },
+    h(View, { style: { height: 25, borderBottomWidth: 0.5 } }),
+    h(View, { style: { height: 30, backgroundColor: 'white' } })))));
+  assert.match(result.all, /100 30 re\nf[\s\S]*0 45\.25 m 100 45\.25 l S/);
+});

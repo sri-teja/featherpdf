@@ -42,19 +42,26 @@ const continuation = (b: Box): Box => ({
 const splitBox = (b: Box, avail: number): [Box | null, Box | null] => {
   if (b.fixed || !b.wrap || b.k === 'img' || b.abs || b.s.height !== undefined) return [null, b];
   if (isRow(b) && b.c.length > 1 && (b.s.flexWrap !== 'wrap' || b.s.flexDirection === 'row-reverse')) {
-    // A single populated cell can span pages. Repeat blank cells so the
-    // vertical rules stay aligned, without duplicating other columns' text.
-    const content = b.c.filter(c => c.k !== 'view' || c.c.some(k => k.k !== 'text' || k.runs?.some(r => r.t.trim())));
-    if (content.length !== 1 || b.c.some(c => c.abs || c.fixed || c.s.width === undefined)) return [null, b];
-    const cell = content[0];
-    if (cell.k !== 'view' || cell.y >= avail) return [null, b];
-    const [first, rest] = splitBox(cell, avail - cell.y);
-    if (!first || !rest) return [null, b];
+    // Split stacked content independently in each column. Keep a blank
+    // cell on either side of the break to preserve widths and vertical rules.
+    if (b.c.some(c => c.abs || c.fixed || c.y >= avail ||
+        (c.k !== 'view' && (c.k !== 'text' || c.runs?.some(r => r.t.trim()))))) return [null, b];
+    const head: Box[] = [], tail: Box[] = [];
+    let placed = false, pending = false;
+    for (const c of b.c) {
+      const room = avail - c.y;
+      const empty = c.k === 'text' || c.c.every(k => k.k === 'text' && !k.runs?.some(r => r.t.trim()));
+      const [first, rest] = empty ? [null, null] : c.h <= room ? [c, null] : splitBox(c, room);
+      if (first) placed = true;
+      if (rest) pending = true;
+      head.push({ ...(first || c), h: room, c: first?.c || [],
+        s: { ...c.s, borderBottomWidth: 0, paddingBottom: 0 } });
+      tail.push(rest || continuation({ ...c, c: [] }));
+    }
+    if (!placed || !pending) return [null, b];
     return [
-      { ...b, h: avail, s: { ...b.s, borderBottomWidth: 0 },
-        c: b.c.map(c => c === cell ? first :
-          { ...c, h: Math.max(0, avail - c.y), c: [], s: { ...c.s, borderBottomWidth: 0 } }) },
-      continuation({ ...b, c: b.c.map(c => c === cell ? rest : continuation(c)) }),
+      { ...b, h: avail, s: { ...b.s, borderBottomWidth: 0 }, c: head },
+      continuation({ ...b, c: tail }),
     ];
   }
   const P = sides(b.s, 'padding', 0);
@@ -78,7 +85,17 @@ const splitBox = (b: Box, avail: number): [Box | null, Box | null] => {
   if (!head.length) return [null, avail > 0 ? continuation({ ...b, c: tail }) : b];
   if (!head.some(c => !c.abs && !c.fixed)) return [null, b];
   if (!tail.length) return [{ ...b, c: head }, null];
+  // A fixed rule following the rows closes every fragment at its last
+  // visible row. Keep the original in the tail for the final page.
+  let end = head[head.length - 1].y + head[head.length - 1].h;
+  const rules: Box[] = [];
+  for (const c of tail) {
+    if (!c.fixed || c.abs || c.k !== 'view' || c.c.length || !c.s.borderBottomWidth) continue;
+    rules.push({ ...c, y: end });
+    end += c.h;
+  }
   tail.unshift(...head.filter(c => c.fixed && !c.abs));
+  head.push(...rules);
   // Only the outside edges of a split box retain spacing and borders.
   return [
     { ...b, h: avail, c: head, s: { ...b.s, marginBottom: 0, paddingBottom: 0, borderBottomWidth: 0 } },
@@ -283,7 +300,7 @@ const radii = (s: Record<string, any>, w: number): number[] => {
   return a === undefined && b === undefined && c === undefined && d === undefined ? NO_RADII : [len(a, w) || 0, len(b, w) || 0, len(c, w) || 0, len(d, w) || 0];
 };
 
-const draw = (cv: Canvas, b: Box, ox: number, oy: number) => {
+const draw = (cv: Canvas, b: Box, ox: number, oy: number, edges?: (() => void)[]) => {
   const s = b.s;
   const x = ox + b.x;
   const y = oy + b.y;
@@ -330,10 +347,9 @@ const draw = (cv: Canvas, b: Box, ox: number, oy: number) => {
       const seg = (i: number, x1: number, y1: number, x2: number, y2: number) => {
         const c = color(C[i]);
         if (!B[i] || !c) return;
-        if (S[i] === 'solid') {
+        if (S[i] === 'solid' && i % 2) {
           cv.col(c, false);
-          if (i % 2) cv.rect(x1 - B[i] / 2, y1, B[i], y2 - y1);
-          else cv.rect(x1, y1 - B[i] / 2, x2 - x1, B[i]);
+          cv.rect(x1 - B[i] / 2, y1, B[i], y2 - y1);
           cv.s += 'f\n';
           return;
         }
@@ -344,7 +360,13 @@ const draw = (cv: Canvas, b: Box, ox: number, oy: number) => {
       };
       seg(0, x, y + B[0] / 2, x + b.w, y + B[0] / 2);
       seg(1, x + b.w - B[1] / 2, y, x + b.w - B[1] / 2, y + b.h);
-      seg(2, x, y + b.h - B[2] / 2, x + b.w, y + b.h - B[2] / 2);
+      if (B[2]) {
+        const bottom = () => seg(2, x, y + b.h - B[2] / 2, x + b.w, y + b.h - B[2] / 2);
+        // Adjacent opaque fills can cover a subpixel rule when the PDF is
+        // rasterized. Paint shared edges after the neighboring backgrounds.
+        if (edges && B[2] <= 1 && !rounded && !wrapQ && !b.abs) edges.push(bottom);
+        else bottom();
+      }
       seg(3, x + B[3] / 2, y, x + B[3] / 2, y + b.h);
       if (rounded) cv.Q();
     }
@@ -360,7 +382,14 @@ const draw = (cv: Canvas, b: Box, ox: number, oy: number) => {
   const ih = b.h - P[0] - P[2] - B[0] - B[2];
   if (b.k === 'text') text(cv, b, cx, cy, iw);
   else if (b.k === 'img' && b.ir!.img) image(cv, b, b.ir!.img, cx, cy, iw, ih);
-  for (const c of b.c) draw(cv, c, x, y);
+  if (b.c.length) {
+    const rules: (() => void)[] = [];
+    for (const c of b.c) {
+      const flush = edges && !wrapQ && !b.abs && Math.abs(c.y + c.h - b.h) < 0.01;
+      draw(cv, c, x, y, flush ? edges : rules);
+    }
+    for (const paint of rules) paint();
+  }
   if (b.href && b.k !== 'text') cv.link(b.href, x, y, b.w, b.h);
   if (wrapQ) cv.Q();
 };
