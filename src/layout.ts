@@ -121,7 +121,7 @@ const tokens = (b: Box): Tok[] => {
           for (; j < n; j++) {
             const d = s.charCodeAt(j);
             if (d === 32 || d === 9 || d === 10 || d === 13) break;
-            if (d === 45) {
+            if (d === 45 && s.charCodeAt(j - 1) !== 40) {
               j++;
               break;
             }
@@ -153,7 +153,7 @@ const mkLine = (t: Tok[], w: number, end: boolean, fallback: Run): Line => {
     const f = r.f.face!;
     const lh = lineH(r);
     h = Math.max(h, lh);
-    a = Math.max(a, (lh - (f.asc - f.desc) * r.size) / 2 + f.asc * r.size);
+    a = Math.max(a, f.asc * r.size);
   }
   return { t, w, h, a, end };
 };
@@ -171,19 +171,30 @@ const wrap = (b: Box, max: number): Line[] => {
   let cw = 0;
   let sp: Tok[] = [];
   let sw = 0;
+  let gaps = 0;
   const push = (end: boolean) => {
+    if (cw > max && gaps) {
+      const scale = 1 - (cw - max) / gaps;
+      cur = cur.map(t => t.k === 1 ? { ...t, w: t.w * scale, r: { ...t.r } } : t);
+      cw = max;
+    }
     lines.push(mkLine(cur, cw, end, first));
+    gaps = 0;
     cur = [];
     cw = 0;
     sp = [];
     sw = 0;
   };
-  const word = (tk: Tok | Tok[]) => {
+  const word = (tk: Tok | Tok[], trailing = 0, internal = false) => {
     const u = Array.isArray(tk) ? tk : [tk];
     let w = 0;
     for (const x of u) w += x.w;
-    if (cur.length && cw + sw + w > max + 1e-6) push(false);
-    else if (cur.length) cur.push(...sp), (cw += sw);
+    // Tighten spaces before breaking a line. Count the final space when
+    // measuring the paragraph, but leave it out of the painted line.
+    const room = pre ? 0 : Math.min((gaps + sw) / 2,
+      Math.max(0, (gaps + sw - 2 * trailing) / 3) + (internal ? u[0].r.size * 0.06 : 0));
+    if (cur.length && cw + sw + w > max + room + (trailing ? 0.05 : 1e-6)) push(false);
+    else if (cur.length) cur.push(...sp), (cw += sw), (gaps += sw);
     sp = [];
     sw = 0;
     cur.push(...u);
@@ -202,6 +213,11 @@ const wrap = (b: Box, max: number): Line[] => {
     else if (tk.k === 1) {
       if (cur.length) sp.push(tk), (sw += tk.w);
       else if (pre) cur.push(tk), (cw += tk.w);
+    } else if (tk.w > max && max > 0 && !pre && tk.t.length >= 4 && /^\d+$/.test(tk.t)
+      && tk.w - max <= tk.r.size * 0.1 * (tk.t.length - 1)) {
+      // Keep short numeric identifiers intact with at most 0.1 em tightening per gap.
+      const ls = tk.r.ls - (tk.w - max) / (tk.t.length - 1);
+      word({ ...tk, r: { ...tk.r, ls }, w: max });
     } else if (tk.w > max && max > 0) {
       // break an over-long word into pieces that fit
       let piece = '';
@@ -213,7 +229,7 @@ const wrap = (b: Box, max: number): Line[] => {
         } else piece += ch;
       }
       if (piece) word({ r: tk.r, t: piece, w: textW(tk.r, piece), k: 0 });
-    } else word(tk);
+    } else word(tk, i === toks.length - 2 && toks[i + 1].k === 1 ? toks[i + 1].w : 0, toks[i + 1]?.k === 1 && toks[i + 2]?.k === 0);
   }
   // A newline already flushed the preceding line, including an explicit blank line.
   if (cur.length || !lines.length) push(true);

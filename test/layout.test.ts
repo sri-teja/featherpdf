@@ -77,3 +77,23 @@ test('a trailing newline ends the last line without adding an extra one', () => 
   assert.deepEqual(pdf('Label\n'), pdf('Label'));
   assert.notDeepEqual(pdf('Label\n\n'), pdf('Label'));
 });
+
+test('narrow numeric cells keep digits together without changing the next cell', () => {
+  const cell = (width: number) => h(Text, { style: { width, fontSize: 10 } }, '84716060');
+  const result = parse(renderSync(h(Document, null, h(Page, null, cell(43), cell(80), cell(15)))));
+  assert.equal(result.all.match(/84716060/g)?.length, 2);
+  assert.match(result.all, /-0?\.\d+ Tc/);
+  assert.match(result.all, /\n0 Tc/);
+});
+
+test('a detail row continues across pages with borders on empty sibling cells', () => {
+  const style = { width: '50%', borderRightWidth: 0.5 };
+  const row = h(View, { style: { flexDirection: 'row' } },
+    h(View, { style }, h(Text, null, ' ')),
+    h(View, { style }, ...['Batch', 'Description'].map(t => h(Text, { style: { height: 30, fontSize: 9 } }, t))));
+  const result = parse(renderSync(h(Document, null, h(Page, { size: [200, 80] },
+    h(View, { style: { height: 40 } }), row, h(View, { style: { height: 45 } })))));
+  assert.equal(result.pages, 2);
+  assert.deepEqual(result.all.match(/Batch|Description/g), ['Batch', 'Description']);
+  assert.equal(result.all.match(/ 0?\.5 (40|30) re/g)?.length, 4);
+});

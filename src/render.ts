@@ -33,11 +33,30 @@ export const pageSize = (p: Record<string, any>): [number, number] => {
 
 const isRow = (b: Box) => String(b.s.flexDirection || 'column').startsWith('row');
 
+const continuation = (b: Box): Box => ({
+  ...b, mc: undefined,
+  s: { ...b.s, marginTop: 0, paddingTop: 0, borderTopWidth: 0, borderTopLeftRadius: 0, borderTopRightRadius: 0 },
+});
+
 /** Split a box so its first part ends at `avail` (measured from its top). */
 const splitBox = (b: Box, avail: number): [Box | null, Box | null] => {
   if (b.fixed || !b.wrap || b.k === 'img' || b.abs || b.s.height !== undefined) return [null, b];
-  // A single cell can continue vertically without separating sibling columns.
-  if (isRow(b) && b.c.length > 1 && (b.s.flexWrap !== 'wrap' || b.s.flexDirection === 'row-reverse')) return [null, b];
+  if (isRow(b) && b.c.length > 1 && (b.s.flexWrap !== 'wrap' || b.s.flexDirection === 'row-reverse')) {
+    // A single populated cell can span pages. Repeat blank cells so the
+    // vertical rules stay aligned, without duplicating other columns' text.
+    const content = b.c.filter(c => c.k !== 'view' || c.c.some(k => k.k !== 'text' || k.runs?.some(r => r.t.trim())));
+    if (content.length !== 1 || b.c.some(c => c.abs || c.fixed || c.s.width === undefined)) return [null, b];
+    const cell = content[0];
+    if (cell.k !== 'view' || cell.y >= avail) return [null, b];
+    const [first, rest] = splitBox(cell, avail - cell.y);
+    if (!first || !rest) return [null, b];
+    return [
+      { ...b, h: avail, s: { ...b.s, borderBottomWidth: 0 },
+        c: b.c.map(c => c === cell ? first :
+          { ...c, h: Math.max(0, avail - c.y), c: [], s: { ...c.s, borderBottomWidth: 0 } }) },
+      continuation({ ...b, c: b.c.map(c => c === cell ? rest : continuation(c)) }),
+    ];
+  }
   const P = sides(b.s, 'padding', 0);
   const B = borders(b.s);
   if (b.k === 'text') {
@@ -48,7 +67,7 @@ const splitBox = (b: Box, avail: number): [Box | null, Box | null] => {
     const orphans = b.p.orphans ?? 2;
     const widows = b.p.widows ?? 2;
     if (lines.length - k < widows) k = lines.length - widows;
-    if (k < orphans || k <= 0) return [null, b];
+    if (k < orphans || k <= 0) return [null, avail > 0 ? continuation(b) : b];
     return [frag(b, lines.slice(0, k)), frag(b, lines.slice(k))];
   }
   // Intermediate fragments have no bottom edge. Reserve it only if all
@@ -56,13 +75,14 @@ const splitBox = (b: Box, avail: number): [Box | null, Box | null] => {
   let [head, tail] = splitKids(b.c, avail, isRow(b));
   if (!tail.length && P[2] + B[2] > 0)
     [head, tail] = splitKids(b.c, avail - P[2] - B[2], isRow(b));
-  if (!head.some((c) => !c.abs && !c.fixed)) return [null, b];
+  if (!head.length) return [null, avail > 0 ? continuation({ ...b, c: tail }) : b];
+  if (!head.some(c => !c.abs && !c.fixed)) return [null, b];
   if (!tail.length) return [{ ...b, c: head }, null];
   tail.unshift(...head.filter(c => c.fixed && !c.abs));
   // Only the outside edges of a split box retain spacing and borders.
   return [
-    { ...b, c: head, s: { ...b.s, marginBottom: 0, paddingBottom: 0, borderBottomWidth: 0 } },
-    { ...b, c: tail.filter(c => !c.abs), s: { ...b.s, marginTop: 0, paddingTop: 0, borderTopWidth: 0 }, mc: undefined },
+    { ...b, h: avail, c: head, s: { ...b.s, marginBottom: 0, paddingBottom: 0, borderBottomWidth: 0 } },
+    continuation({ ...b, c: tail.filter(c => !c.abs) }),
   ];
 };
 
@@ -288,9 +308,10 @@ const draw = (cv: Canvas, b: Box, ox: number, oy: number) => {
     const C = [s.borderTopColor || 'black', s.borderRightColor || 'black', s.borderBottomColor || 'black', s.borderLeftColor || 'black'];
     const S = [s.borderTopStyle || 'solid', s.borderRightStyle || 'solid', s.borderBottomStyle || 'solid', s.borderLeftStyle || 'solid'];
     const same = B[0] === B[1] && B[1] === B[2] && B[2] === B[3] && C[0] === C[1] && C[1] === C[2] && C[2] === C[3] && S[0] === S[1] && S[1] === S[2] && S[2] === S[3];
-    if (same || R[0] || R[1] || R[2] || R[3]) {
+    if (same) {
       const c = color(C[0]);
       if (c) {
+        cv.et();
         cv.col(c, true);
         cv.line(B[0], S[0]);
         const h = B[0] / 2;
@@ -298,19 +319,34 @@ const draw = (cv: Canvas, b: Box, ox: number, oy: number) => {
         cv.s += 'S\n';
       }
     } else {
+      // Clip individual edges to the rounded outline, preserving absent sides.
+      const rounded = R.some(r => r > 0);
+      if (rounded) {
+        cv.q();
+        cv.rect(x, y, b.w, b.h, R);
+        cv.s += 'W n\n';
+      }
       const Y = (v: number) => num(cv.H - v);
       const seg = (i: number, x1: number, y1: number, x2: number, y2: number) => {
         const c = color(C[i]);
         if (!B[i] || !c) return;
+        if (S[i] === 'solid') {
+          cv.col(c, false);
+          if (i % 2) cv.rect(x1 - B[i] / 2, y1, B[i], y2 - y1);
+          else cv.rect(x1, y1 - B[i] / 2, x2 - x1, B[i]);
+          cv.s += 'f\n';
+          return;
+        }
+        cv.et();
         cv.col(c, true);
         cv.line(B[i], S[i]);
-        cv.et();
         cv.s += `${num(x1)} ${Y(y1)} m ${num(x2)} ${Y(y2)} l S\n`;
       };
       seg(0, x, y + B[0] / 2, x + b.w, y + B[0] / 2);
       seg(1, x + b.w - B[1] / 2, y, x + b.w - B[1] / 2, y + b.h);
       seg(2, x, y + b.h - B[2] / 2, x + b.w, y + b.h - B[2] / 2);
       seg(3, x + B[3] / 2, y, x + B[3] / 2, y + b.h);
+      if (rounded) cv.Q();
     }
   }
   if (clip) {
