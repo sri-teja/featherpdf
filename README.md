@@ -341,13 +341,15 @@ of the document still renders.
   justify; line height; letter spacing; underline and line-through; text
   transform; nested styled text; inline links; `maxLines` with
   `textOverflow: 'ellipsis'`; `whiteSpace`; font fallback lists; shaping for
-  complex scripts and right-to-left text.
+  complex scripts and right-to-left text. For long words, return the permitted
+  parts with `Font.registerHyphenationCallback(word => Array.from(word))`.
+  Call it with no argument to restore ordinary wrapping.
 - **Pages:** sizes A3-A6, Letter, Legal, Tabloid, Executive or custom;
   landscape; automatic page breaks; `break`; `wrap={false}`; `fixed`
   headers and footers; `render` props with page numbers; orphans and widows.
 - **Document:** title, author, subject, keywords, creator, language.
 
-Not yet: `Svg`, `Canvas` and `Note`; hyphenation; emoji images; internal
+Not yet: `Svg`, `Canvas` and `Note`; emoji images; internal
 links; `.otf`/`.woff` fonts (use `.ttf`); interlaced PNGs; full Unicode bidi
 (right-to-left lines use a simpler word-level ordering). Open an issue if you need one of these.
 

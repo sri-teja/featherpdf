@@ -12,6 +12,8 @@ export interface FontEntry {
   loading?: Promise<Face>;
 }
 
+export const breaks: { hyphenate?: (word: string) => string[] } = {};
+
 /** family (lower case) -> registered faces */
 export const fonts = new Map<string, FontEntry[]>();
 

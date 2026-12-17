@@ -3,6 +3,7 @@
 // react-pdf (column, stretch, flexShrink 1) so existing templates look the same.
 
 import type { Box, FontRef, Line, Run, Tok } from './build.ts';
+import { breaks } from './registry.ts';
 import { COMPLEX } from './shape.ts';
 import { len, type Len, type Style } from './style.ts';
 
@@ -201,13 +202,52 @@ const wrap = (b: Box, max: number): Line[] => {
     cw += w;
   };
   for (let i = 0; i < toks.length; i++) {
-    const tk = toks[i];
+    let tk = toks[i];
     if (tk.k === 0 && toks[i + 1]?.g) {
       // a word made of several runs (another font or style mid-word) breaks as one
       const u = [tk];
       while (toks[i + 1]?.g) u.push(toks[++i]);
       word(u);
       continue;
+    }
+    // Prefer a space for ordinary words. For long words, try the registered
+    // break points before moving the entire word to the next line.
+    if (tk.k === 0 && !pre && breaks.hyphenate && tk.w > max / 2 &&
+        cw + sw + tk.w > max + (gaps + sw) / 2 && !/^\d+$/.test(tk.t)) {
+      const parts = breaks.hyphenate(tk.t);
+      if (parts?.length > 1 && parts.join('') === tk.t) {
+        const cuts: number[] = [];
+        let n = 0;
+        for (const part of parts) {
+          n += part.length;
+          // A callback using split('') can split a surrogate pair.
+          if (part && n < tk.t.length && !/[\uD800-\uDBFF]/.test(tk.t[n - 1])) cuts.push(n);
+        }
+        const original = tk.t;
+        let start = 0, next = 0;
+        while (next < cuts.length && cw + sw + tk.w > max) {
+          const room = max - cw - sw + (gaps + sw) / 3;
+          let lo = next, hi = cuts.length;
+          while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (textW(tk.r, original.slice(start, cuts[mid]) + '-') <= room) lo = mid + 1;
+            else hi = mid;
+          }
+          if (lo === next) {
+            if (!cur.length) break;
+            push(false);
+            continue;
+          }
+          const cut = cuts[lo - 1];
+          const t = original.slice(start, cut) + '-';
+          word({ ...tk, t, w: textW(tk.r, t) });
+          push(false);
+          start = cut;
+          next = lo;
+          const rest = original.slice(start);
+          tk = { ...tk, t: rest, w: textW(tk.r, rest) };
+        }
+      }
     }
     if (tk.k === 2) push(true);
     else if (tk.k === 1) {

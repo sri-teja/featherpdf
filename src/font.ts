@@ -1,7 +1,7 @@
 // Font.register, kept apart from the core so the TrueType code is only
 // bundled by apps that register a custom font.
 
-import { fonts, weight, type FontSrc } from './registry.ts';
+import { breaks, fonts, weight, type FontSrc } from './registry.ts';
 import { parseTTF } from './ttf.ts';
 
 export interface FontSource {
@@ -25,10 +25,13 @@ export const Font = {
     }
     fonts.set(key, have);
   },
-  /** react-pdf compatibility: hyphenation is off; words wrap at spaces. */
-  registerHyphenationCallback(): void {},
+  /** Return consecutive parts of a word, or pass undefined to disable hyphenation. */
+  registerHyphenationCallback(cb?: (word: string) => string[]): void {
+    breaks.hyphenate = cb;
+  },
   registerEmojiSource(): void {},
   clear(): void {
     fonts.clear();
+    breaks.hyphenate = undefined;
   },
 };

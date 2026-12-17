@@ -113,3 +113,23 @@ test('letter spacing does not carry over to the next text', () => {
   assert.match(parse(pdf).all, /3 Tc[\s\S]*0 Tc/);
   if (hasPoppler) assert.match(textOf(pdf), /Plain words here/);
 });
+
+test('long words use registered break points in the space after a phone number', () => {
+  const line = (value: string) => parse(renderSync(h(Document, null, h(Page, null,
+    h(Text, { style: { fontFamily: 'Courier', fontSize: 10, width: 120 } }, value))))).all;
+  const contact = 'Ph: 1234567890 customer@example.com';
+  const original = line(contact);
+  try {
+    Font.registerHyphenationCallback(word => Array.from(word));
+    assert.match(line(contact), /cust-/);
+    assert.match(line(contact), /omer@example.com/);
+    assert.doesNotMatch(line('Ph: 1234567890 a@b.c'), /a@b-/);
+    Font.registerHyphenationCallback(() => ['cus', 'tomer@example.com']);
+    assert.match(line(contact), /cus-/);
+    Font.registerHyphenationCallback(word => [word]);
+    assert.equal(line(contact), original);
+  } finally {
+    Font.registerHyphenationCallback();
+  }
+  assert.equal(line(contact), original);
+});

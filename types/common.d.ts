@@ -88,7 +88,7 @@ export interface FontSource { src: FontSrc; fontWeight?: number | string; fontSt
 export declare const Font: {
   /** Register a TrueType (.ttf) font. Only the glyphs a document uses are embedded. */
   register(r: { family: string; fonts?: FontSource[] } & Partial<FontSource>): void;
-  registerHyphenationCallback(cb?: unknown): void;
+  registerHyphenationCallback(cb?: (word: string) => string[]): void;
   registerEmojiSource(src?: unknown): void;
   clear(): void;
 };
