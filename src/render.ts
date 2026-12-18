@@ -9,7 +9,7 @@ import { emitImg, fit, type Img } from './image.ts';
 import type { Env } from './core.ts';
 import { borders, layout, restack, sides } from './layout.ts';
 import { Writer } from './pdf.ts';
-import { color, len } from './style.ts';
+import { color, len, unit } from './style.ts';
 import { all, latin1, num, pdfText, then, type P } from './util.ts';
 
 const SIZES: Record<string, [number, number]> = {
@@ -415,8 +415,13 @@ const image = (cv: Canvas, b: Box, img: Img, x: number, y: number, w: number, h:
     dh = img.h * sc;
   }
   cv.r.size.set(img, [Math.max(dw, was?.[0] || 0), Math.max(dh, was?.[1] || 0)]);
-  const dx = x + (w - dw) / 2;
-  const dy = y + (h - dh) / 2;
+  let [px, py] = String(b.s.objectPosition ?? '').trim().split(/\s+/);
+  if (px === 'top' || px === 'bottom' || py === 'left' || py === 'right') [px, py] = [py, px];
+  const offset = (pos: string, space: number) =>
+    pos === 'left' || pos === 'top' ? 0 : pos === 'right' || pos === 'bottom' ? space :
+    !pos || pos === 'center' ? space / 2 : len(unit(pos), space) ?? space / 2;
+  const dx = x + offset(b.s.objectPositionX ?? px, w - dw);
+  const dy = y + offset(b.s.objectPositionY ?? py, h - dh);
   cv.q();
   if (dw > w + 0.01 || dh > h + 0.01) cv.rect(x, y, w, h), (cv.s += 'W n\n');
   cv.s += `${num(dw)} 0 0 ${num(dh)} ${num(dx)} ${num(cv.H - dy - dh)} cm /${n} Do\n`;

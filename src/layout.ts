@@ -393,14 +393,15 @@ export const layout = (b: Box, W: number, H?: number, ref = W): void => {
     for (const c of b.c) {
       if (!c.abs) continue;
       const cs = c.s;
+      const [mt, mr, mb, ml] = sides(cs, 'margin', pw);
       const l = len(cs.left, pw);
       const r = len(cs.right, pw);
       const t = len(cs.top, phh);
       const bt = len(cs.bottom, phh);
-      const cw = explicitW(c, pw) ?? (l !== undefined && r !== undefined ? pw - l - r : Math.min(maxContent(c), pw));
-      layout(c, cw, explicitH(c, phh) ?? (t !== undefined && bt !== undefined ? phh - t - bt : undefined), pw);
-      c.x = B[3] + (l !== undefined ? l : r !== undefined ? pw - r - cw : P[3]);
-      c.y = B[0] + (t !== undefined ? t : bt !== undefined ? phh - bt - c.h : P[0]);
+      const cw = explicitW(c, pw) ?? (l !== undefined && r !== undefined ? Math.max(0, pw - l - r - ml - mr) : Math.min(maxContent(c), pw));
+      layout(c, cw, explicitH(c, phh) ?? (t !== undefined && bt !== undefined ? Math.max(0, phh - t - bt - mt - mb) : undefined), pw);
+      c.x = B[3] + (l !== undefined ? l + ml : r !== undefined ? pw - r - cw - mr : P[3] + ml);
+      c.y = B[0] + (t !== undefined ? t + mt : bt !== undefined ? phh - bt - c.h - mb : P[0] + mt);
     }
   }
 };
@@ -490,7 +491,8 @@ const flow = (b: Box, iw: number, ih: number | undefined, ox: number, oy: number
     let y = 0;
     lines.forEach((ix, k) => {
       for (const i of ix) kids[i].flexLine = k;
-      y += (k ? rg : 0) + rowLine(b, ix.map((i) => kids[i]), ix.map((i) => M[i]), iw, lines.length === 1 ? ih : undefined, ox, oy + y, gap, al, ix.map((i) => bases[i]));
+      if (k) y += rg;
+      y += rowLine(b, ix.map((i) => kids[i]), ix.map((i) => M[i]), iw, lines.length === 1 ? ih : undefined, ox, oy + y, gap, al, ix.map((i) => bases[i]));
     });
     return ih !== undefined ? Math.max(y, ih) : y;
   }

@@ -202,3 +202,10 @@ test('a single cell row can split between stacked details', () => {
   const page = h(Page, { size: [200, 100] }, block(70), row, block(65));
   assert.equal(parse(renderSync(h(Document, null, page))).pages, 2);
 });
+
+test('contained logos respect left top alignment', () => {
+  const src = png(8, 8, 3, x => [x * 20, 0, 0]);
+  const p = parse(renderSync(h(Document, null, h(Page, { size: [200, 200] },
+    h(Image, { src, style: { width: 100, height: 40, objectFit: 'contain', objectPosition: 'left top' } })))));
+  assert.match(p.all, /40 0 0 40 0 160 cm/);
+});

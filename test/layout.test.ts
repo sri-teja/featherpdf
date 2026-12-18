@@ -152,3 +152,20 @@ test('bottom padding can continue without moving a description that fits', () =>
   assert.doesNotMatch(pages[1], /Description/);
   assert.match(pages[1], /Next/);
 });
+
+test('wrapped rows include the gap before every new line', () => {
+  const box = new Ctx().box('view', { style: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
+    children: Array.from({ length: 3 }, () => h(View, { style: { width: 80, height: 20 } })) }, {})!;
+  layout(box, 100);
+  assert.deepEqual(box.c.map(c => c.y), [0, 29, 58]);
+  assert.equal(box.h, 78);
+});
+
+test('absolute headers include margins inside their insets', () => {
+  const box = new Ctx().box('view', { children: h(View, {
+    style: { position: 'absolute', top: 0, marginTop: 9, left: 2, right: 2, marginHorizontal: 3 },
+  }) }, {})!;
+  layout(box, 100);
+  const [header] = box.c;
+  assert.deepEqual([header.x, header.y, header.w], [5, 9, 90]);
+});
