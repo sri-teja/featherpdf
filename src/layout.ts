@@ -122,7 +122,8 @@ const tokens = (b: Box): Tok[] => {
           for (; j < n; j++) {
             const d = s.charCodeAt(j);
             if (d === 32 || d === 9 || d === 10 || d === 13) break;
-            if (d === 45 && s.charCodeAt(j - 1) !== 40) {
+            // The callback needs the full word, including internal hyphens.
+            if (!breaks.hyphenate && d === 45 && s.charCodeAt(j - 1) !== 40) {
               j++;
               break;
             }
@@ -225,12 +226,16 @@ const wrap = (b: Box, max: number): Line[] => {
         }
         const original = tk.t;
         let start = 0, next = 0;
+        const prefix = (cut: number) => original.slice(start, cut) + (original[cut - 1] === '-' ? '' : '-');
         while (next < cuts.length && cw + sw + tk.w > max) {
           const room = max - cw - sw + (gaps + sw) / 3;
           let lo = next, hi = cuts.length;
           while (lo < hi) {
             const mid = (lo + hi) >>> 1;
-            if (textW(tk.r, original.slice(start, cuts[mid]) + '-') <= room) lo = mid + 1;
+            // Allow a thousandth of an em per gap for small font metric differences.
+            const candidate = prefix(cuts[mid]);
+            const slack = original.includes('-') && !COMPLEX.test(candidate) ? tk.r.size * 0.001 * (candidate.length - 1) : 0;
+            if (textW(tk.r, candidate) <= room + slack) lo = mid + 1;
             else hi = mid;
           }
           if (lo === next) {
@@ -239,8 +244,10 @@ const wrap = (b: Box, max: number): Line[] => {
             continue;
           }
           const cut = cuts[lo - 1];
-          const t = original.slice(start, cut) + '-';
-          word({ ...tk, t, w: textW(tk.r, t) });
+          const t = prefix(cut);
+          const w = textW(tk.r, t);
+          const r = w > room && t.length > 1 ? { ...tk.r, ls: tk.r.ls - (w - room) / (t.length - 1) } : tk.r;
+          word({ ...tk, r, t, w: Math.min(w, room) });
           push(false);
           start = cut;
           next = lo;

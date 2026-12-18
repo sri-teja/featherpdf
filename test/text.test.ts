@@ -122,6 +122,10 @@ test('long words use registered break points in the space after a phone number',
   try {
     Font.registerHyphenationCallback(word => Array.from(word));
     assert.match(line(contact), /cust-/);
+    // The complete address must reach the callback, even with internal hyphens.
+    assert.match(line('user-01-abc@example.com'), /user-01-abc@example-/);
+    assert.match(line('abcdefghijklmnopqrs-example.com'), /abcdefghijklmnopqrs-/);
+    assert.doesNotMatch(line('abcdefghijklmnopqrs-example.com'), /--/);
     assert.match(line(contact), /omer@example.com/);
     assert.doesNotMatch(line('Ph: 1234567890 a@b.c'), /a@b-/);
     Font.registerHyphenationCallback(() => ['cus', 'tomer@example.com']);
