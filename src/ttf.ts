@@ -9,6 +9,56 @@ import { fail, num } from './util.ts';
 
 const EMPTY = new Uint8Array(0);
 
+const tag = (v: DataView, o: number): string => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
+const bits = (n: number): number => (n ? (n & 1) + bits(n >> 1) : 0);
+
+/** Position of glyph `g` in a sorted OpenType list of glyphs or glyph ranges, -1 when absent. */
+const find = (v: DataView, o: number, n: number, size: number, g: number, range = false): number => {
+  let lo = 0;
+  let hi = n - 1;
+  while (lo <= hi) {
+    const m = (lo + hi) >> 1;
+    const r = o + m * size;
+    if (g < v.getUint16(r)) hi = m - 1;
+    else if (g > v.getUint16(range ? r + 2 : r)) lo = m + 1;
+    else return m;
+  }
+  return -1;
+};
+
+const covered = (v: DataView, o: number, g: number): number => {
+  const ranges = v.getUint16(o) === 2;
+  const i = find(v, o + 4, v.getUint16(o + 2), ranges ? 6 : 2, g, ranges);
+  const r = o + 4 + i * 6;
+  return i < 0 || !ranges ? i : v.getUint16(r + 4) + g - v.getUint16(r);
+};
+
+const glyphClass = (v: DataView, o: number, g: number): number => {
+  if (v.getUint16(o) === 1) {
+    const i = g - v.getUint16(o + 2);
+    return i >= 0 && i < v.getUint16(o + 4) ? v.getUint16(o + 6 + i * 2) : 0;
+  }
+  const i = find(v, o + 4, v.getUint16(o + 2), 6, g, true);
+  return i < 0 ? 0 : v.getUint16(o + 4 + i * 6 + 4);
+};
+
+/** Advance change of `l` before `r` in one pair subtable, or undefined when the next one decides. */
+const pair = (v: DataView, o: number, l: number, r: number): number | undefined => {
+  const c = covered(v, o + v.getUint16(o + 2), l);
+  if (c < 0) return undefined;
+  const f1 = v.getUint16(o + 4);
+  const adv = bits(f1 & 3) * 2; // x and y placement come before the advance
+  const rec = (bits(f1) + bits(v.getUint16(o + 6))) * 2;
+  if (v.getUint16(o) === 1) {
+    const set = o + v.getUint16(o + 10 + c * 2);
+    const i = find(v, set + 2, v.getUint16(set), 2 + rec, r);
+    return i < 0 ? undefined : v.getInt16(set + 2 + i * (2 + rec) + 2 + adv);
+  }
+  const c1 = glyphClass(v, o + v.getUint16(o + 8), l);
+  const c2 = glyphClass(v, o + v.getUint16(o + 10), r);
+  return v.getInt16(o + 16 + (c1 * v.getUint16(o + 14) + c2) * rec + adv);
+};
+
 class TTF implements Face {
   b: Uint8Array;
   v: DataView;
@@ -35,6 +85,9 @@ class TTF implements Face {
   ec = new Map<number, string>();
   /** word widths in 1/1000 em, shared by every document */
   wc = new Map<string, number>();
+  /** kerning lookups (the file offsets of their subtables), and the pairs read so far */
+  kl?: number[][];
+  kc = new Map<number, number>();
 
   constructor(b: Uint8Array) {
     // a Node Buffer's slice() is a view, not a copy: work on a plain Uint8Array
@@ -164,6 +217,75 @@ class TTF implements Face {
     return this.gid(cp) !== 0;
   }
 
+  /** GPOS pair kerning of the scripts that are drawn without shaping. */
+  kernLookups(): number[][] {
+    const v = this.v;
+    const gpos = this.t.GPOS?.[0];
+    if (!gpos) return [];
+    const scripts = gpos + v.getUint16(gpos + 4);
+    const features = gpos + v.getUint16(gpos + 6);
+    const lookups = gpos + v.getUint16(gpos + 8);
+    const ids = new Set<number>();
+    for (let i = 0, n = v.getUint16(scripts); i < n; i++) {
+      const r = scripts + 2 + i * 6;
+      if (!/^(DFLT|latn|cyrl|grek)$/.test(tag(v, r))) continue;
+      const script = scripts + v.getUint16(r + 4);
+      const lang = v.getUint16(script);
+      if (!lang) continue;
+      for (let k = 0, m = v.getUint16(script + lang + 4); k < m; k++) {
+        const f = features + 2 + v.getUint16(script + lang + 6 + k * 2) * 6;
+        if (tag(v, f) !== 'kern') continue;
+        const o = features + v.getUint16(f + 4);
+        for (let q = 0, c = v.getUint16(o + 2); q < c; q++) ids.add(v.getUint16(o + 4 + q * 2));
+      }
+    }
+    return [...ids].sort((a, b) => a - b).map((id) => {
+      const l = lookups + v.getUint16(lookups + 2 + id * 2);
+      const type = v.getUint16(l);
+      const subs: number[] = [];
+      for (let i = 0, n = v.getUint16(l + 4); i < n; i++) {
+        let o = l + v.getUint16(l + 6 + i * 2);
+        // type 9 points at a subtable further away than 16 bits reach
+        const t = type === 9 ? v.getUint16(o + 2) : type;
+        if (type === 9) o += v.getUint32(o + 4);
+        // the first value record must be able to hold an advance
+        if (t === 2 && v.getUint16(o + 4) & 4) subs.push(o);
+      }
+      return subs;
+    }).filter((x) => x.length);
+  }
+
+  /** Kerning between two characters, in font units. Spaces are measured on their own, so they never kern. */
+  kern(a: number, b: number): number {
+    if (a <= 32 || b <= 32) return 0;
+    if (!this.kl) {
+      try {
+        this.kl = this.kernLookups();
+      } catch {
+        this.kl = []; // a damaged table: draw the text without kerning
+      }
+    }
+    if (!this.kl.length) return 0;
+    const l = this.gid(a);
+    const r = this.gid(b);
+    const key = l * 65536 + r;
+    let k = this.kc.get(key);
+    if (k === undefined) {
+      k = 0;
+      for (const subs of this.kl) {
+        for (const o of subs) {
+          const x = pair(this.v, o, l, r);
+          if (x === undefined) continue;
+          k += x;
+          break;
+        }
+      }
+      if (this.kc.size > 50000) this.kc.clear();
+      this.kc.set(key, k);
+    }
+    return k;
+  }
+
   /** Glyphs for `s` when it needs shaping and HarfBuzz is loaded; otherwise null. */
   glyphs(s: string): Glyph[] | null {
     if (!COMPLEX.test(s) || !shaperReady()) return null;
@@ -177,9 +299,16 @@ class TTF implements Face {
 
   measure(s: string): number | undefined {
     const gl = this.glyphs(s);
-    if (!gl) return undefined;
     let w = 0;
-    for (const x of gl) w += x.ax;
+    if (!gl) {
+      if (COMPLEX.test(s)) return undefined; // HarfBuzz is not loaded yet
+      let last = 0;
+      for (const ch of s) {
+        const cp = ch.codePointAt(0)!;
+        w += this.adv(this.gid(cp)) + this.kern(last, cp);
+        last = cp;
+      }
+    } else for (const x of gl) w += x.ax;
     return (w * 1000) / this.upm;
   }
 
@@ -204,15 +333,20 @@ class TTF implements Face {
     const gl = this.glyphs(s);
     if (!gl) {
       let r = '(';
+      let kerned = false;
+      let last = 0;
       const ec = this.ec;
       for (let i = 0; i < s.length; i++) {
         let cp = s.charCodeAt(i);
         if (cp >= 0xd800 && cp < 0xdc00) (cp = s.codePointAt(i)!), i++;
         let e = ec.get(cp);
         if (e === undefined) ec.set(cp, (e = this.id(this.gid(cp), cp)));
+        const k = this.kern(last, cp);
+        if (k) (r += `)${num((-k * 1000) / this.upm)}(`), (kerned = true);
         r += e;
+        last = cp;
       }
-      return r + ')Tj';
+      return kerned ? `[${r})]TJ` : r + ')Tj';
     }
     // Shaped: glyph ids in visual order, each cluster's text on its first glyph
     // (for copy and search), advances and mark offsets as TJ adjustments, and

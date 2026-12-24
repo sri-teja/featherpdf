@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { Ctx } from '../src/build.ts';
 import { layout } from '../src/layout.ts';
-import { Document, Page, Text, View, renderSync } from '../src/node.ts';
+import { Document, Image, Page, Text, View, renderSync } from '../src/node.ts';
+import { breaks } from '../src/registry.ts';
+import { parseTTF } from '../src/ttf.ts';
 import { h, parse } from './helpers.ts';
 
 test('a fixed block following a title stays before the body and repeats without the title', () => {
@@ -214,4 +217,71 @@ test('absolute headers include margins inside their insets', () => {
   layout(box, 100);
   const [header] = box.c;
   assert.deepEqual([header.x, header.y, header.w], [5, 9, 90]);
+});
+
+/** The rupee font with a GPOS table added that kerns "₹₹" by -200 units: glyph pairs, or glyph classes behind an extension lookup. */
+const kerned = (classes: boolean): Uint8Array => {
+  const src = new Uint8Array(readFileSync(new URL('../fonts/rupee.ttf', import.meta.url)));
+  const g = (parseTTF(src) as any).gid(0x20b9);
+  const sub = classes
+    ? [2, 24, 4, 0, 30, 30, 2, 2, 0, 0, 0, -200, /* coverage */ 1, 1, g, /* classes */ 1, g, 1, 1]
+    : [1, 12, 4, 0, 1, 18, /* coverage */ 1, 1, g, /* pairs */ 1, g, -200];
+  const lookup = classes ? [9, 0, 1, 8, 1, 2, 0, 8, ...sub] : [2, 0, 1, 8, ...sub];
+  const words = [
+    1, 0, 10, 30, 44, // header: script, feature and lookup lists
+    1, 0x4446, 0x4c54, 8, 4, 0, 0, 0xffff, 1, 0, // DFLT script, default language, feature 0
+    1, 0x6b65, 0x726e, 8, 0, 1, 0, // kern feature, lookup 0
+    1, 4, ...lookup,
+  ];
+  const gpos = new Uint8Array(words.length * 2 + (words.length % 2) * 2);
+  words.forEach((x, i) => new DataView(gpos.buffer).setInt16(i * 2, x));
+  const v = new DataView(src.buffer);
+  const n = v.getUint16(4);
+  const dir = 12 + n * 16;
+  const out = new Uint8Array(src.length + 16 + gpos.length);
+  const o = new DataView(out.buffer);
+  out.set(src.subarray(0, dir));
+  out.set(src.subarray(dir), dir + 16);
+  out.set(gpos, src.length + 16);
+  o.setUint16(4, n + 1);
+  for (let i = 0; i < n; i++) o.setUint32(12 + i * 16 + 8, v.getUint32(12 + i * 16 + 8) + 16);
+  out.set([...'GPOS'].map((c) => c.charCodeAt(0)), dir);
+  o.setUint32(dir + 8, src.length + 16);
+  o.setUint32(dir + 12, gpos.length);
+  return out;
+};
+
+test('font kerning narrows measured and drawn text', () => {
+  const plain = parseTTF(new Uint8Array(readFileSync(new URL('../fonts/rupee.ttf', import.meta.url))));
+  const one = plain.measure!('₹')!;
+  assert.equal(plain.measure!('₹₹'), one * 2);
+  assert.match(plain.show('₹₹', 10), /\)Tj$/);
+  for (const classes of [false, true]) {
+    const face = parseTTF(kerned(classes)) as any;
+    const k = 200000 / face.upm;
+    assert.ok(Math.abs(face.measure('₹₹') - (one * 2 - k)) < 1e-6);
+    assert.equal(face.measure('₹ ₹'), one * 2 + face.width(32));
+    assert.match(face.show('₹₹', 10), new RegExp(`^\\[\\(.*\\)${Math.round(k * 100) / 100}\\(.*\\)\\]TJ$`, 's'));
+  }
+});
+
+test('a word its callback keeps whole is tightened when that makes it fit', () => {
+  breaks.hyphenate = (w) => [w];
+  try {
+    const run = (width: number) => parse(renderSync(h(Document, null, h(Page, null,
+      h(Text, { style: { width, fontSize: 10 } }, 'HSN/SAC'))))).all.match(/\([A-Z/]+\)(?=Tj)/g)!;
+    assert.deepEqual(run(40), ['(HSN/SAC)']);
+    assert.ok(run(20).length > 1);
+  } finally {
+    breaks.hyphenate = undefined;
+  }
+});
+
+test('an image narrowed by its maximum height does not widen the box around it', () => {
+  const src = new Uint8Array(readFileSync(new URL('../bench/fixtures/logo.png', import.meta.url)));
+  const box = new Ctx().box('view', { style: { flexDirection: 'row' }, children: [
+    h(View, {}, h(Image, { src, style: { maxWidth: 90, maxHeight: 30, paddingTop: 5, marginRight: 9 } })), h(View, { style: { flex: 1 } })] }, {})!;
+  box.c[0].c[0].ir!.img = { w: 200, h: 300 } as any;
+  layout(box, 300);
+  assert.ok(Math.abs(box.c[0].w - (25 * 200 / 300 + 9)) < 1e-6);
 });

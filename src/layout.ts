@@ -187,14 +187,13 @@ const wrap = (b: Box, max: number): Line[] => {
     sp = [];
     sw = 0;
   };
-  const word = (tk: Tok | Tok[], trailing = 0, internal = false) => {
+  const word = (tk: Tok | Tok[], trailing = 0) => {
     const u = Array.isArray(tk) ? tk : [tk];
     let w = 0;
     for (const x of u) w += x.w;
     // Tighten spaces before breaking a line. Count the final space when
     // measuring the paragraph, but leave it out of the painted line.
-    const room = pre ? 0 : Math.min((gaps + sw) / 2,
-      Math.max(0, (gaps + sw - 2 * trailing) / 3) + (internal ? u[0].r.size * 0.06 : 0));
+    const room = pre ? 0 : Math.max(0, (gaps + sw - 2 * trailing) / 3);
     if (cur.length && cw + sw + w > max + room + (trailing ? 0.05 : 1e-6)) push(false);
     else if (cur.length) cur.push(...sp), (cw += sw), (gaps += sw);
     sp = [];
@@ -260,11 +259,13 @@ const wrap = (b: Box, max: number): Line[] => {
     else if (tk.k === 1) {
       if (cur.length) sp.push(tk), (sw += tk.w);
       else if (pre) cur.push(tk), (cw += tk.w);
-    } else if (tk.w > max && max > 0 && !pre && /^\d([\d.]*%|\d+)$/.test(tk.t)
-      && (tk.t.length < 4 || tk.t.endsWith('%') || tk.w - max <= tk.r.size * 0.1 * (tk.t.length - 1) || b.p.hyphenationCallback?.(tk.t)?.length === 1)) {
+    } else if (tk.w > max && max > 0 && !pre && (/^\d([\d.]*%|\d+)$/.test(tk.t)
+      ? tk.t.length < 4 || tk.t.endsWith('%') || tk.w - max <= tk.r.size * 0.1 * (tk.t.length - 1) || b.p.hyphenationCallback?.(tk.t)?.length === 1
+      : tk.w - max <= tk.r.size * 0.1 * (tk.t.length - 1) && !COMPLEX.test(tk.t) && (b.p.hyphenationCallback || breaks.hyphenate)?.(tk.t)?.length === 1)) {
       // Keep short numeric identifiers intact with at most 0.1 em tightening per gap.
       // Up to three digits (row numbers), a percentage, or a number the text's own callback
-      // keeps whole, never split: what still does not fit overflows.
+      // keeps whole, never split: what still does not fit overflows. Other words the callback
+      // keeps whole are tightened only when that makes them fit.
       const gapsN = tk.t.length - 1;
       const cut = Math.min(tk.r.size * 0.1, (tk.w - max) / gapsN);
       word({ ...tk, r: { ...tk.r, ls: tk.r.ls - cut }, w: tk.w - cut * gapsN });
@@ -279,7 +280,7 @@ const wrap = (b: Box, max: number): Line[] => {
         } else piece += ch;
       }
       if (piece) word({ r: tk.r, t: piece, w: textW(tk.r, piece), k: 0 });
-    } else word(tk, i === toks.length - 2 && toks[i + 1].k === 1 ? toks[i + 1].w : 0, toks[i + 1]?.k === 1 && toks[i + 2]?.k === 0);
+    } else word(tk, i === toks.length - 2 && toks[i + 1].k === 1 ? toks[i + 1].w : 0);
   }
   // A newline already flushed the preceding line, including an explicit blank line.
   if (cur.length || !lines.length) push(true);
@@ -309,6 +310,16 @@ const wrap = (b: Box, max: number): Line[] => {
 };
 
 // intrinsic widths -----------------------------------------------------------
+
+/** An image made shorter by its maximum height is narrower too. Its padding counts towards that height. */
+const fitMaxH = (b: Box, w: number): number => {
+  const img = b.k === 'img' && b.ir?.img;
+  const s = b.s;
+  if (!img || s.width !== undefined || typeof s.maxHeight !== 'number') return w;
+  const P = sides(s, 'padding', 0);
+  const B = borders(s);
+  return Math.min(w, (Math.max(0, s.maxHeight - P[0] - P[2] - B[0] - B[2]) * img.w) / img.h + P[1] + P[3] + B[1] + B[3]);
+};
 
 /** max-content width: the widest the box wants to be. */
 export const maxContent = (b: Box, ref = 0): number => {
@@ -349,6 +360,7 @@ export const maxContent = (b: Box, ref = 0): number => {
     w = c + P[1] + P[3] + B[1] + B[3];
   }
   w = clamp(w, s, 'Width', ref);
+  if (s.height === undefined) w = fitMaxH(b, w);
   if (!ref) b.mc = w;
   return w;
 };
@@ -440,9 +452,7 @@ const flow = (b: Box, iw: number, ih: number | undefined, ox: number, oy: number
       const avail = iw - m[1] - m[3];
       const stretch = a === 'stretch' && c.k !== 'img' && !c.s.autoLeft && !c.s.autoRight;
       let cw = explicitW(c, iw) ?? (stretch ? avail : Math.min(maxContent(c), avail));
-      if (c.k === 'img' && c.ir?.img && c.s.width === undefined && typeof c.s.maxHeight === 'number') {
-        cw = Math.min(cw, c.s.maxHeight * c.ir.img.w / c.ir.img.h);
-      }
+      cw = fitMaxH(c, cw);
       widths.push(cw);
       layout(c, cw, explicitH(c, ih), iw);
       y += m[0] + m[2] + c.h + (i ? gap : 0);
