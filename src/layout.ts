@@ -260,11 +260,14 @@ const wrap = (b: Box, max: number): Line[] => {
     else if (tk.k === 1) {
       if (cur.length) sp.push(tk), (sw += tk.w);
       else if (pre) cur.push(tk), (cw += tk.w);
-    } else if (tk.w > max && max > 0 && !pre && tk.t.length >= 4 && /^\d+$/.test(tk.t)
-      && tk.w - max <= tk.r.size * 0.1 * (tk.t.length - 1)) {
+    } else if (tk.w > max && max > 0 && !pre && /^\d([\d.]*%|\d+)$/.test(tk.t)
+      && (tk.t.length < 4 || tk.t.endsWith('%') || tk.w - max <= tk.r.size * 0.1 * (tk.t.length - 1) || b.p.hyphenationCallback?.(tk.t)?.length === 1)) {
       // Keep short numeric identifiers intact with at most 0.1 em tightening per gap.
-      const ls = tk.r.ls - (tk.w - max) / (tk.t.length - 1);
-      word({ ...tk, r: { ...tk.r, ls }, w: max });
+      // Up to three digits (row numbers), a percentage, or a number the text's own callback
+      // keeps whole, never split: what still does not fit overflows.
+      const gapsN = tk.t.length - 1;
+      const cut = Math.min(tk.r.size * 0.1, (tk.w - max) / gapsN);
+      word({ ...tk, r: { ...tk.r, ls: tk.r.ls - cut }, w: tk.w - cut * gapsN });
     } else if (tk.w > max && max > 0) {
       // break an over-long word into pieces that fit
       let piece = '';

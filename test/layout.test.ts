@@ -86,6 +86,52 @@ test('narrow numeric cells keep digits together without changing the next cell',
   assert.match(result.all, /\n0 Tc/);
 });
 
+test('row numbers and percentages stay on one line in a narrow cell', () => {
+  const lines = (n: string, width: number) => {
+    const cell = h(Text, { style: { width, fontSize: 10 } }, n);
+    return parse(renderSync(h(Document, null, h(Page, null, cell)))).all.match(/\([\d.%]+\)/g);
+  };
+  // Helvetica digits are 5.56 wide at this size, so each width is too narrow for its number.
+  for (const [n, width] of [['10', 11], ['10', 6], ['100', 16], ['100', 6], ['18%', 15], ['12.5%', 15]] as const) assert.deepEqual(lines(n, width), [`(${n})`]);
+  assert.ok(lines('84716060', 15)!.length > 1);
+});
+
+test('a number stays whole when its own hyphenation callback keeps it whole', () => {
+  const count = (p: any) => parse(renderSync(h(Document, null, h(Page, null,
+    h(Text, { ...p, style: { width: 20, fontSize: 10 } }, '84716060'))))).all.match(/\(\d+\)/g)!.length;
+  assert.ok(count({}) > 1);
+  assert.ok(count({ hyphenationCallback: (w: string) => Array.from(w) }) > 1);
+  assert.equal(count({ hyphenationCallback: (w: string) => [w] }), 1);
+});
+
+test('text that fits stays on the page when only the padding and border below it overflow', () => {
+  const detail = (cells: any) => h(View, { style: { borderBottomWidth: 1 } },
+    h(View, { style: { height: 20 } }),
+    h(View, { style: { flexDirection: 'row', paddingVertical: 3 } }, ...cells));
+  const text = h(View, null, h(Text, { style: { fontSize: 10, lineHeight: 1 } }, 'Description'));
+  for (const cells of [[text], [h(View, { style: { width: 10 } }), text]]) {
+    // 20 + 3 + 10 fits in 34, the 3 of padding and the border do not
+    const result = parse(renderSync(h(Document, null, h(Page, { size: [200, 34] },
+      detail(cells), h(View, { style: { height: 20 } }, h(Text, { style: { fontSize: 10 } }, 'Next'))))));
+    const pages = Array.from(result.streams.values(), s => s.toString('latin1')).filter(s => /Description|Next/.test(s));
+    assert.equal(pages.length, 2);
+    assert.match(pages[0], /Description/);
+    assert.match(pages[1], /Next/);
+  }
+});
+
+test('side by side blocks move together when only one fits without its bottom padding', () => {
+  const cell = (label: string, height: number) => h(View, { style: { width: '50%', paddingBottom: 4 } },
+    h(View, { style: { height } }, h(Text, { style: { fontSize: 8 } }, label)));
+  const result = parse(renderSync(h(Document, null, h(Page, { size: [200, 60] },
+    h(View, { style: { height: 20 } }, h(Text, { style: { fontSize: 8 } }, 'Total')),
+    h(View, { style: { flexDirection: 'row' } }, cell('Bank', 38), cell('Signature', 50)),
+    h(Text, { style: { fontSize: 8 } }, 'Notes')))));
+  const pages = Array.from(result.streams.values(), s => s.toString('latin1')).filter(s => s.includes('BT'));
+  assert.doesNotMatch(pages[0], /Bank|Signature/);
+  assert.match(pages[1], /Bank[\s\S]*Signature/);
+});
+
 test('a detail row continues across pages with borders on empty sibling cells', () => {
   const style = { width: '50%', borderRightWidth: 0.5 };
   const row = h(View, { style: { flexDirection: 'row' } },

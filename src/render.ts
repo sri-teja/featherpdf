@@ -47,7 +47,7 @@ const splitBox = (b: Box, avail: number, followed = false): [Box | null, Box | n
     if (b.c.some(c => c.abs || c.fixed || c.y >= avail ||
         (c.k !== 'view' && (c.k !== 'text' || c.runs?.some(r => r.t.trim()))))) return [null, b];
     const head: Box[] = [], tail: Box[] = [];
-    let placed = false, pending = false;
+    let placed = false, pending = false, inset = false, moved = false;
     for (const c of b.c) {
       const room = avail - c.y;
       const empty = c.k === 'text' || c.c.every(k => k.k === 'text' && !k.runs?.some(r => r.t.trim()));
@@ -56,9 +56,11 @@ const splitBox = (b: Box, avail: number, followed = false): [Box | null, Box | n
       const insetOnly = followed && !empty && c.wrap && c.s.height === undefined && c.h > room &&
         c.c.every(k => k.y + k.h <= room + 1e-6) &&
         c.h - room <= sides(c.s, 'padding', c.w)[2] + borders(c.s)[2] + 1e-6;
-      const [first, rest] = empty ? [null, null] : c.h <= room ? [c, null]
+      const [first, rest] = empty ? [null, null] : c.h <= room + 1e-6 ? [c, null]
         : insetOnly ? [c, continuation({ ...c, c: [] })] : splitBox(c, room);
       if (first) placed = true;
+      if (insetOnly) inset = true;
+      if (rest && !first) moved = true;
       if (rest) pending = true;
       // The final drawing pass lays out each page again from styles. Keep
       // the fragment height even when the remaining content is short.
@@ -66,7 +68,10 @@ const splitBox = (b: Box, avail: number, followed = false): [Box | null, Box | n
         s: { ...c.s, height: room, borderBottomWidth: 0, paddingBottom: 0 } });
       tail.push(rest || continuation({ ...c, c: [] }));
     }
-    if (!placed || !pending) return [null, b];
+    // Do not leave one column behind on its missing bottom edge when another moves.
+    if (inset && moved) return [null, b];
+    // Nothing pending means only the row's own bottom edge overflows.
+    if (!placed || (!pending && !followed)) return [null, b];
     return [
       { ...b, h: avail, s: { ...b.s, height: avail, borderBottomWidth: 0 }, c: head },
       continuation({ ...b, c: tail }),
@@ -87,9 +92,15 @@ const splitBox = (b: Box, avail: number, followed = false): [Box | null, Box | n
   }
   // Intermediate fragments have no bottom edge. Reserve it only if all
   // children would fit and the final padding or border would overflow.
-  let [head, tail] = splitKids(b.c, avail, isRow(b));
-  if (!tail.length && P[2] + B[2] > 0)
-    [head, tail] = splitKids(b.c, avail - P[2] - B[2], isRow(b));
+  let [head, tail] = splitKids(b.c, avail, isRow(b), followed);
+  if (!tail.length && P[2] + B[2] > 0) {
+    // With more content to come, only the empty bottom edge moves on.
+    if (followed && head.some(c => !c.abs && !c.fixed)) return [
+      { ...b, h: avail, s: { ...b.s, marginBottom: 0, paddingBottom: 0, borderBottomWidth: 0 } },
+      continuation({ ...b, c: [] }),
+    ];
+    [head, tail] = splitKids(b.c, avail - P[2] - B[2], isRow(b), followed);
+  }
   if (!head.length) return [null, avail > 0 ? continuation({ ...b, c: tail }) : b];
   if (!head.some(c => !c.abs && !c.fixed)) return [null, b];
   if (!tail.length) return [{ ...b, c: head }, null];
@@ -114,7 +125,7 @@ const splitBox = (b: Box, avail: number, followed = false): [Box | null, Box | n
 const frag = (b: Box, lines: Line[]): Box => ({ ...b, lines, pre: true });
 
 /** Children that fit above `limit` (in the parent's coordinates), and the rest. */
-const splitKids = (kids: Box[], limit: number, wrapped = false): [Box[], Box[]] => {
+const splitKids = (kids: Box[], limit: number, wrapped = false, followed = false): [Box[], Box[]] => {
   let placed = false;
   for (let i = 0; i < kids.length; i++) {
     const c = kids[i];
@@ -136,7 +147,7 @@ const splitKids = (kids: Box[], limit: number, wrapped = false): [Box[], Box[]] 
     if (c.y + c.h > limit + 1e-6) {
       const head = kids.slice(0, i);
       const rest = kids.slice(i + 1).filter((k) => !k.abs);
-      const [h, t] = splitBox(c, limit - c.y, rest.some(k => !k.fixed));
+      const [h, t] = splitBox(c, limit - c.y, followed || rest.some(k => !k.fixed));
       if (h) head.push(h);
       return [head, t ? [t, ...rest] : h ? rest : [c, ...rest]];
     }
