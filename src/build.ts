@@ -49,6 +49,8 @@ export interface Box {
   brk: boolean;
   wrap: boolean;
   abs: boolean;
+  /** width the children's percentages are taken from, when it is not this box's own */
+  pr?: number;
   mc?: number;
   flexLine?: number;
   x: number;

@@ -285,3 +285,30 @@ test('an image narrowed by its maximum height does not widen the box around it',
   layout(box, 300);
   assert.ok(Math.abs(box.c[0].w - (25 * 200 / 300 + 9)) < 1e-6);
 });
+
+test('a percentage inside a box sized by its content is not applied twice', () => {
+  for (const flexDirection of ['row', 'column'] as const) {
+    const address = h(View, { style: { width: '33%' } });
+    const box = new Ctx().box('view', { style: { flexDirection: 'row' }, children: [
+      h(View, { style: { width: '33%' } }), h(View, { style: { flexDirection } }, address)] }, {})!;
+    layout(box, 300);
+    assert.deepEqual([box.c[1].x, box.c[1].w, box.c[1].c[0].w].map(Math.round), [99, 99, 99]);
+  }
+  // a box that grew takes percentages from its own width
+  const box = new Ctx().box('view', { style: { flexDirection: 'row' }, children: [
+    h(View, { style: { width: 100 } }), h(View, { style: { flex: 1 } }, h(View, { style: { width: '50%' } }))] }, {})!;
+  layout(box, 300);
+  assert.deepEqual([box.c[1].w, box.c[1].c[0].w], [200, 100]);
+});
+
+test('names with non-breaking spaces wrap at them when the callback returns plain spaces', () => {
+  const lines = (width: number) => parse(renderSync(h(Document, null, h(Page, null,
+    h(Text, { style: { width, fontSize: 10 } }, 'Grade\u00a0304\u00a0Schedule\u00a040'))))).all.match(/\([^)]*\)(?=Tj)/g);
+  breaks.hyphenate = (w) => w.replace(/\u00a0/g, ' ').split(/( +)/).filter(Boolean);
+  try {
+    assert.deepEqual(lines(62), ['(Grade 304)', '(Schedule 40)']);
+    assert.deepEqual(lines(200), ['(Grade 304 Schedule 40)']);
+  } finally {
+    breaks.hyphenate = undefined;
+  }
+});

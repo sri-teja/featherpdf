@@ -134,7 +134,13 @@ const tokens = (b: Box): Tok[] => {
         if (k === 1 && t.includes('\t')) t = t.replace(/\t/g, ' ');
         const prev = out[out.length - 1];
         const g = k === 0 && i === 0 && prev !== undefined && prev.k === 0 && prev.t.charCodeAt(prev.t.length - 1) !== 45;
-        out.push({ r, t, w: k === 2 ? 0 : textW(r, t), k, g });
+        // A callback can hand back plain spaces for the non-breaking ones in a pasted name: wrap there.
+        const cb = k === 0 && /[\u00a0\u202f]/.test(t) ? b.p.hyphenationCallback || breaks.hyphenate : undefined;
+        const spaced = cb && t.replace(/[\u00a0\u202f]/g, ' ');
+        const parts = cb?.(t);
+        if (parts?.some((x: string) => x.includes(' ')) && parts.join('') === spaced) {
+          spaced!.split(/( +)/).filter(Boolean).forEach((x: string, q: number) => out.push({ r, t: x, w: textW(r, x), k: x[0] === ' ' ? 1 : 0, g: g && !q }));
+        } else out.push({ r, t, w: k === 2 ? 0 : textW(r, t), k, g });
         i = j;
       }
     }
@@ -321,6 +327,13 @@ const fitMaxH = (b: Box, w: number): number => {
   return Math.min(w, (Math.max(0, s.maxHeight - P[0] - P[2] - B[0] - B[2]) * img.w) / img.h + P[1] + P[3] + B[1] + B[3]);
 };
 
+/** Content width left for the children of `b` when it may be `ref` wide. */
+const innerRef = (b: Box, ref: number): number => {
+  const P = sides(b.s, 'padding', 0);
+  const B = borders(b.s);
+  return Math.max(0, ref - P[1] - P[3] - B[1] - B[3]);
+};
+
 /** max-content width: the widest the box wants to be. */
 export const maxContent = (b: Box, ref = 0): number => {
   if (!ref && b.mc !== undefined) return b.mc;
@@ -440,6 +453,8 @@ const flow = (b: Box, iw: number, ih: number | undefined, ox: number, oy: number
   const jc = s.justifyContent || 'flex-start';
   const gap = len(row ? s.columnGap : s.rowGap, iw) || 0;
   const n = kids.length;
+  // what the percentage widths of the children are taken from
+  const pw = b.pr ?? iw;
   const M = kids.map((c) => sides(c.s, 'margin', iw));
   const al = (c: Box) => (c.s.alignSelf && c.s.alignSelf !== 'auto' ? c.s.alignSelf : ai);
 
@@ -451,7 +466,9 @@ const flow = (b: Box, iw: number, ih: number | undefined, ox: number, oy: number
       const a = al(c);
       const avail = iw - m[1] - m[3];
       const stretch = a === 'stretch' && c.k !== 'img' && !c.s.autoLeft && !c.s.autoRight;
-      let cw = explicitW(c, iw) ?? (stretch ? avail : Math.min(maxContent(c), avail));
+      const fixedW = explicitW(c, pw);
+      let cw = fixedW ?? (stretch ? avail : Math.min(maxContent(c), avail));
+      c.pr = stretch && fixedW === undefined && b.pr !== undefined ? innerRef(c, b.pr - m[1] - m[3]) : undefined;
       cw = fitMaxH(c, cw);
       widths.push(cw);
       layout(c, cw, explicitH(c, ih), iw);
@@ -490,7 +507,7 @@ const flow = (b: Box, iw: number, ih: number | undefined, ox: number, oy: number
   if (s.flexWrap === 'wrap') {
     // Resolve nested percentage cells against the available line width.
     // Use the same bases for line breaking and final placement.
-    const bases = kids.map((c) => len(c.s.flexBasis, iw) ?? explicitW(c, iw) ?? Math.min(iw, maxContent(c, iw)));
+    const bases = kids.map((c) => len(c.s.flexBasis, pw) ?? explicitW(c, pw) ?? Math.min(iw, maxContent(c, pw)));
     // break into lines at each child's base size, then lay out each line as its own row
     const rg = len(s.rowGap, iw) || 0;
     const lines: number[][] = [[]];
@@ -517,7 +534,9 @@ const rowLine = (b: Box, kids: Box[], M: number[][], iw: number, ih: number | un
   const n = kids.length;
   // Intrinsic columns resolve percentage descendants against the container
   // before flex shrink distributes negative space across siblings.
-  const size = bases ?? kids.map((c) => len(c.s.flexBasis, iw) ?? explicitW(c, iw) ?? maxContent(c, iw));
+  const pw = b.pr ?? iw;
+  const size = bases ?? kids.map((c) => len(c.s.flexBasis, pw) ?? explicitW(c, pw) ?? maxContent(c, pw));
+  const natural = size.slice();
   let used = gap * Math.max(0, n - 1);
   kids.forEach((c, i) => (used += size[i] + M[i][1] + M[i][3]));
   let free = iw - used;
@@ -541,6 +560,10 @@ const rowLine = (b: Box, kids: Box[], M: number[][], iw: number, ih: number | un
   }
   let lineHt = 0;
   kids.forEach((c, i) => {
+    // A box as wide as its content was measured with its children's percentages taken from
+    // this row, so lay them out from the row too. Taking them from the box would apply them twice.
+    const own = c.k === 'view' && c.s.flexBasis === undefined && c.s.width === undefined ? natural[i] : 0;
+    c.pr = own && size[i] <= own + 1e-6 ? (innerRef(c, pw) * size[i]) / own : undefined;
     layout(c, size[i], explicitH(c, ih), iw);
     lineHt = Math.max(lineHt, c.h + M[i][0] + M[i][2]);
   });
