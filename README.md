@@ -264,7 +264,7 @@ The preview code (8 KB gzipped) loads only when it's used. Without React,
 | | |
 |---|---|
 | Images sized to print | Each image is downsampled to 300 DPI of the size it's drawn at (`dpi` option). A 4000 px phone photo shown 6 cm wide becomes about 700 px. Browsers do this with their own image engine. On Node it uses `sharp` if your app has it installed, and otherwise leaves the image as is. |
-| JPEG copied, not re-encoded | JPEGs that are already small enough go in byte for byte, minus EXIF, XMP, colour profiles, embedded thumbnails and comments. |
+| JPEG copied, not re-encoded | JPEGs that are already small enough go in byte for byte, minus EXIF, XMP, colour profiles, embedded thumbnails and comments. Photos a phone stored sideways are turned upright. |
 | PNG copied when opaque | PDF reads PNG's own compressed rows, so opaque PNGs aren't decoded at all. Transparent PNGs are split into colour and alpha once. A fully opaque alpha channel is dropped, and grey-only images are stored as one channel. |
 | Each image stored once | The same picture used on every page is stored once. Prepared images are cached between renders, so a logo on 10,000 documents is processed once. |
 | Fonts subset | Only the letters a document uses are embedded, without hinting. A custom font typically adds 3-15 KB. The built-in fonts (Helvetica, Times, Courier) add nothing. |

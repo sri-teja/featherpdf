@@ -1,6 +1,7 @@
 // Images, the usual cause of bloated PDFs. Rules:
 // - JPEG is copied byte for byte (never re-encoded), minus EXIF, XMP, ICC,
 //   embedded thumbnails and comments, which can be most of a phone photo.
+//   The EXIF rotation is read first and applied when the photo is drawn.
 // - Opaque PNG data is copied straight in: PDF reads PNG's own compressed rows.
 // - PNG with transparency is split into colour + alpha once; a fully opaque
 //   alpha channel is dropped and grey-only colour is stored as one channel.
@@ -11,12 +12,15 @@ import type { Deflate, Writer } from './pdf.ts';
 import { concat, fail, fnv, then, type P } from './util.ts';
 
 export interface Img {
+  /** size as shown, after the EXIF rotation */
   w: number;
   h: number;
+  /** EXIF orientation, when it is not the usual 1 */
+  o?: number;
   d: string;
   b: Uint8Array;
   m?: { d: string; b: Uint8Array };
-  /** original file, kept so the image can be downsampled to its printed size */
+  /** original file (rotation tag cleared), kept so the image can be downsampled to its printed size */
   raw?: Uint8Array;
   jpg?: boolean;
   small?: Map<string, P<Img>>;
@@ -40,6 +44,20 @@ export const emitImg = (w: Writer, i: Img): number => {
   return w.stream(i.d + m, i.b, false);
 };
 
+/** Where an APP1 segment (at p, ending at end) keeps the low byte of its EXIF orientation; 0 when it has none. */
+const orientationAt = (b: Uint8Array, p: number, end: number): number => {
+  const t = p + 10; // TIFF header, after the marker, length and "Exif\0\0"
+  end = Math.min(end, b.length);
+  if (t + 8 > end || u32(b, p + 4) !== 0x45786966) return 0;
+  const le = b[t] === 0x49;
+  const n16 = (q: number) => (le ? b[q] | (b[q + 1] << 8) : u16(b, q));
+  const n32 = (q: number) => (le ? n16(q) + n16(q + 2) * 65536 : u32(b, q));
+  const ifd = t + n32(t + 4);
+  if (ifd + 2 > end) return 0;
+  for (let i = n16(ifd), e = ifd + 2; i-- && e + 12 <= end; e += 12) if (n16(e) === 0x0112) return e + (le ? 8 : 9);
+  return 0;
+};
+
 const jpeg = (b: Uint8Array): Img => {
   const keep: Uint8Array[] = [b.subarray(0, 2)];
   let p = 2;
@@ -47,6 +65,7 @@ const jpeg = (b: Uint8Array): Img => {
   let h = 0;
   let c = 3;
   let adobe = false;
+  let at = 0;
   while (p < b.length - 3) {
     if (b[p] !== 0xff) fail('corrupt JPEG');
     const m = b[p + 1];
@@ -66,6 +85,7 @@ const jpeg = (b: Uint8Array): Img => {
     }
     const app = m >= 0xe0 && m <= 0xef;
     if (m === 0xee) adobe = true;
+    if (m === 0xe1) at ||= orientationAt(b, p, p + 2 + len);
     // drop APPn (EXIF, XMP, ICC, thumbnails) and comments; keep Adobe for CMYK
     if (!(app && m !== 0xee) && m !== 0xfe) keep.push(b.subarray(p, p + 2 + len));
     p += 2 + len;
@@ -73,7 +93,15 @@ const jpeg = (b: Uint8Array): Img => {
   if (!w) fail('JPEG has no frame header');
   const cs = c === 1 ? '/DeviceGray' : c === 4 ? '/DeviceCMYK' : '/DeviceRGB';
   const dec = c === 4 && adobe ? '/Decode[1 0 1 0 1 0 1 0]' : '';
-  return { w, h, d: `${XO}/Width ${w}/Height ${h}/ColorSpace${cs}/BitsPerComponent 8${dec}/Filter/DCTDecode`, b: concat(keep) };
+  const img: Img = { w, h, d: `${XO}/Width ${w}/Height ${h}/ColorSpace${cs}/BitsPerComponent 8${dec}/Filter/DCTDecode`, b: concat(keep) };
+  if (b[at] > 1 && b[at] < 9 && at) {
+    img.o = b[at];
+    if (img.o > 4) (img.w = h), (img.h = w);
+    // Drawing applies the rotation, so whatever decodes the file next must not apply it again.
+    img.raw = b.slice();
+    img.raw[at] = 1;
+  }
+  return img;
 };
 
 const paeth = (a: number, b: number, c: number) => {
@@ -273,7 +301,7 @@ const png = (b: Uint8Array, z: Codec): P<Img> => {
 export const decode = (b: Uint8Array, z: Codec): P<Img> =>
   then(
     b[0] === 0xff && b[1] === 0xd8 ? jpeg(b) : b[0] === 0x89 && b[1] === 0x50 ? png(b, z) : fail('unsupported image format (use JPEG or PNG)'),
-    (i) => ({ ...i, raw: b, jpg: b[0] === 0xff }),
+    (i) => ({ ...i, raw: i.raw || b, jpg: b[0] === 0xff }),
   );
 
 /**
@@ -291,7 +319,8 @@ export const fit = (i: Img, w: number, h: number, dpi: number, q: number, z: Cod
   const small = (i.small ||= new Map());
   let r = small.get(key);
   if (!r) {
-    r = then(shrink(i.raw, !!i.jpg, pw, ph, q), (b) =>
+    const side = (i.o || 1) > 4; // stored on its side
+    r = then(shrink(i.raw, !!i.jpg, side ? ph : pw, side ? pw : ph, q), (b) =>
       b ? then(decode(b, z), (n) => (n.b.length + (n.m?.b.length || 0) < i.b.length + (i.m?.b.length || 0) ? n : i)) : i,
     );
     small.set(key, r);

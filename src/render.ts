@@ -413,6 +413,12 @@ const draw = (cv: Canvas, b: Box, ox: number, oy: number, edges?: (() => void)[]
   if (wrapQ) cv.Q();
 };
 
+// The unit square turned the way each EXIF orientation (1-8) asks for.
+const TURN = [
+  [1, 0, 0, 1, 0, 0], [-1, 0, 0, 1, 1, 0], [-1, 0, 0, -1, 1, 1], [1, 0, 0, -1, 0, 1],
+  [0, -1, -1, 0, 1, 1], [0, -1, 1, 0, 0, 1], [0, 1, 1, 0, 0, 0], [0, 1, -1, 0, 1, 0],
+];
+
 const image = (cv: Canvas, b: Box, img: Img, x: number, y: number, w: number, h: number) => {
   let n = cv.r.imgs.get(img);
   if (!n) cv.r.imgs.set(img, (n = 'I' + (cv.r.imgs.size + 1)));
@@ -435,7 +441,8 @@ const image = (cv: Canvas, b: Box, img: Img, x: number, y: number, w: number, h:
   const dy = y + offset(b.s.objectPositionY ?? py, h - dh);
   cv.q();
   if (dw > w + 0.01 || dh > h + 0.01) cv.rect(x, y, w, h), (cv.s += 'W n\n');
-  cv.s += `${num(dw)} 0 0 ${num(dh)} ${num(dx)} ${num(cv.H - dy - dh)} cm /${n} Do\n`;
+  const t = TURN[(img.o || 1) - 1];
+  cv.s += `${num(t[0] * dw)} ${num(t[1] * dh)} ${num(t[2] * dw)} ${num(t[3] * dh)} ${num(dx + t[4] * dw)} ${num(cv.H - dy - dh + t[5] * dh)} cm /${n} Do\n`;
   cv.Q();
 };
 
