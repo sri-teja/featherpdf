@@ -4,7 +4,7 @@
 
 import type { Face } from './face.ts';
 import type { Img } from './image.ts';
-import { weight } from './registry.ts';
+import { extra, pick, weight } from './registry.ts';
 import { color, flat, flatC, inherit, inheritC, unit, type Style } from './style.ts';
 import { COMPLEX } from './shape.ts';
 import { fail } from './util.ts';
@@ -25,6 +25,8 @@ export interface Run {
   st: boolean;
   dc: number[] | null;
   href?: string;
+  /** the text's own font, when f is a fallback */
+  own?: FontRef;
 }
 
 /** k: 0 word, 1 space, 2 newline; g: glued to the previous word (a run change mid-word, no break allowed) */
@@ -67,6 +69,12 @@ const FWD = Symbol.for('react.forward_ref');
 const CTX = Symbol.for('react.context');
 const PROV = Symbol.for('react.provider');
 const CONS = Symbol.for('react.consumer');
+
+// A fallback first needed inside a render prop is too late to load: it is left out.
+const loaded = (family: string, w: number, i: boolean): boolean => {
+  const e = pick(family, w, i);
+  return !e || !!e.face;
+};
 
 let hook: ((f: () => unknown) => unknown) | null = null;
 export const setHookRunner = (h: typeof hook) => (hook = h);
@@ -178,8 +186,15 @@ export class Ctx {
     const w = weight(s.fontWeight);
     const it = s.fontStyle === 'italic' || s.fontStyle === 'oblique';
     const ff = s.fontFamily || 'Helvetica';
-    const fams = Array.isArray(ff) ? ff : String(ff).includes(',') ? String(ff).split(',') : null;
-    const fb = fams?.map((x: string) => this.font(String(x).trim().replace(/^["']|["']$/g, ''), w, it));
+    let fams: string[] | null = Array.isArray(ff) ? ff : String(ff).includes(',') ? String(ff).split(',') : null;
+    // most text is Latin, which every font has
+    const more = extra.families && /[^\0-\u02ff]/.test(t) ? extra.families(t, String(fams ? fams[0] : ff)) : undefined;
+    const own = fams?.length || 1;
+    if (more?.length) fams = [...(fams || [String(ff)]), ...more];
+    const names = fams?.map((x) => String(x).trim().replace(/^["']|["']$/g, ''));
+    const fb = names
+      ?.filter((x, i) => i < own || (names.indexOf(x) === i && !(this.late && !loaded(x, w, it))))
+      .map((x) => this.font(x, w, it));
     return {
       t,
       f: fb ? fb[0] : this.font(ff, w, it),
@@ -255,8 +270,9 @@ export class Ctx {
         if (c) b.c.push(c);
       },
       (str) => {
-        // bare text inside a View: treat it like a <Text>
-        if (str.trim()) b.c.push(this.box('text', { children: str }, b.inh, info)!);
+        // text outside a <Text> is not drawn, as in react-pdf: it is mostly the 0 of
+        // {count && <View />}. A link may hold text.
+        if (b.t.toLowerCase() === 'link' && str.trim()) b.c.push(this.box('text', { children: str }, b.inh, info)!);
       },
     );
   }

@@ -14,6 +14,9 @@ export interface FontEntry {
 
 export const breaks: { hyphenate?: (word: string) => string[] } = {};
 
+/** Extra families for a text, tried after its own font. */
+export const extra: { families?: (text: string, family: string) => string[] | undefined } = {};
+
 /** family (lower case) -> registered faces */
 export const fonts = new Map<string, FontEntry[]>();
 

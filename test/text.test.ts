@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { Document, enableShaping, Font, Page, renderSync, renderToBuffer, Text, View } from '../src/node.ts';
+import { Document, enableShaping, Font, Link, Page, renderSync, renderToBuffer, Text, View } from '../src/node.ts';
 import { rupee } from '../src/rupee.ts';
 import { h, parse } from './helpers.ts';
 
@@ -145,4 +145,53 @@ test('a character the font lacks is drawn from the built-in font', () => {
     assert.match(p.all, /\(\x85\)Tj/);
     assert.match(p.all, /\/BaseFont\/Helvetica\//);
   }
+});
+
+test('text outside a Text is not drawn, except in a Link', () => {
+  // {count && <View />} leaves a 0, which must not add a page after a full one
+  const full = h(View, { style: { height: 100 } }, 0, 'loose');
+  const p = parse(renderSync(h(Document, null, h(Page, { size: [200, 100] }, 0, full, 0))));
+  assert.equal(p.pages, 1);
+  assert.doesNotMatch(p.all, /Tj/);
+  assert.match(parse(renderSync(h(Document, null, h(Page, null, h(Link, { src: 'https://a.b' }, 'linked'))))).all, /\(linked\)Tj/);
+});
+
+test('a letter no font has prints as a dot, a missing symbol does not', () => {
+  const draw = (t: string) => {
+    const pdf = renderSync(h(Document, null, h(Page, null, h(Text, { style: { fontFamily: 'Rupee' } }, t))));
+    return parse(pdf).all;
+  };
+  // vowel signs go with their letter: 3 letters, 1 sign
+  assert.match(draw('\u0bb0\u0bb5\u0bbf \u0b85'), /\(\.\.\)Tj[^]*\(\.\)Tj|\(\.\. \.\)Tj/);
+  // a dot before a number would turn 5 into .5
+  assert.doesNotMatch(draw('\u20b8\u0035'), /\(\.5?\)Tj/);
+});
+
+test('registerFallback loads a font only for text that needs it', async () => {
+  let loads = 0;
+  const seen: string[] = [];
+  const [regular] = rupee.fonts!;
+  Font.register({ family: 'Lazy', src: async () => (loads++, new Uint8Array(await (regular.src as () => Promise<ArrayBuffer>)())) });
+  Font.registerFallback((t, family) => (seen.push(family), t.includes('₹') ? ['Lazy'] : undefined));
+  const draw = async (...kids: any[]) => parse(await renderToBuffer(h(Document, null, h(Page, null, ...kids)))).all;
+  try {
+    // first needed inside a render prop: too late to load, but not an error
+    const late = h(Text, { render: ({ totalPages }: any) => (totalPages > 1 ? '₹' : 'x') });
+    await draw(h(Text, null, 'Plain'), late, h(View, { break: true }));
+    assert.equal(loads, 0);
+    assert.match(await draw(h(Text, null, 'Total ₹')), /FontFile2/);
+    assert.equal(loads, 1);
+    assert.deepEqual([...new Set(seen)], ['Helvetica']);
+  } finally {
+    Font.registerFallback(undefined);
+  }
+});
+
+test('a fallback font keeps the baseline of a line with a set height', () => {
+  const y = (fontFamily: any, t: string) => {
+    const pdf = renderSync(h(Document, null, h(Page, null, h(Text, { style: { fontFamily, lineHeight: 1.2 } }, t))));
+    return /1 0 0 1 \S+ (\S+) Tm|\S+ (\S+) Td/.exec(parse(pdf).all)?.slice(1).find(Boolean);
+  };
+  assert.ok(y('Helvetica', 'x'));
+  assert.equal(y(['Helvetica', 'Rupee'], '₹'), y('Helvetica', 'x'));
 });

@@ -147,6 +147,15 @@ style={{ fontFamily: ['Inter', 'Noto Sans Devanagari', 'Noto Sans Arabic'] }}
 style={{ fontFamily: 'Helvetica, Rupee' }} // CSS-style strings work too
 ```
 
+To do this for a whole document without touching its styles, and load a font
+only when some text needs it, return the families to try from a callback:
+
+```js
+Font.registerFallback((text, family) => (/[\u0b80-\u0bff]/.test(text) ? ['Noto Sans Tamil'] : undefined));
+```
+
+A letter that no font has prints as a dot.
+
 **₹ with the built-in fonts.** They have no ₹, so featherpdf ships a
 one-glyph font drawn to match Helvetica digits, regular and bold, about 0.9 KB
 each:

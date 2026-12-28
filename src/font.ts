@@ -1,7 +1,7 @@
 // Font.register, kept apart from the core so the TrueType code is only
 // bundled by apps that register a custom font.
 
-import { breaks, fonts, weight, type FontSrc } from './registry.ts';
+import { breaks, extra, fonts, weight, type FontSrc } from './registry.ts';
 import { parseTTF } from './ttf.ts';
 
 export interface FontSource {
@@ -29,9 +29,17 @@ export const Font = {
   registerHyphenationCallback(cb?: (word: string) => string[]): void {
     breaks.hyphenate = cb;
   },
+  /**
+   * Return the families to try after a text's own font, for the characters it
+   * lacks. Called for text beyond Latin; a family loads only when returned.
+   */
+  registerFallback(cb?: (text: string, family: string) => string[] | undefined): void {
+    extra.families = cb;
+  },
   registerEmojiSource(): void {},
   clear(): void {
     fonts.clear();
     breaks.hyphenate = undefined;
+    extra.families = undefined;
   },
 };

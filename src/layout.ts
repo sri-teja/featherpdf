@@ -75,38 +75,48 @@ export const textW = (r: Run, s: string): number => {
 /** The built-in font that stands in for characters no other font of a run has. */
 const builtIn = (f: FontRef): FontRef => ({ ...f, face: stdFace('Helvetica', f.w >= 600, f.i) });
 
-/** Whether the run's only font lacks a character that the built-in font has. */
+const LETTER = /\p{L}/u;
+const MARK = /[\p{M}\u200c\u200d]/u;
+
+/** Whether the run's only font lacks a letter, or a character that the built-in font has. */
 const lacks = (r: Run): boolean => {
   const face = r.f.face!;
   const std = stdFace('Helvetica', false, false)!;
   if (face === std) return false;
   for (let i = 0; i < r.t.length; i++) {
-    const cp = r.t.charCodeAt(i);
+    const cp = r.t.codePointAt(i)!;
+    if (cp > 0xffff) i++;
     // control characters and soft hyphens are not drawn from another font
-    if (cp > 32 && cp !== 0xad && std.has(cp) && !face.has(cp)) return true;
+    if (cp > 32 && cp !== 0xad && !face.has(cp) && (std.has(cp) || LETTER.test(String.fromCodePoint(cp)))) return true;
   }
   return false;
 };
 
 /** Split a run with a fallback chain into runs of one font each. Spaces and
- * punctuation every font has stay with the font around them. */
+ * punctuation every font has stay with the font around them. A letter no font
+ * has prints as a dot, without its vowel signs. Other missing characters keep
+ * the font's box: a dot for a currency sign would change the number after it. */
 const byFont = (r: Run): Run[] => {
   if (!r.fb) return [r];
   const chain = [...r.fb, builtIn(r.f)];
   const out: Run[] = [];
   let cur: FontRef | null = null;
   let t = '';
-  for (const ch of r.t) {
-    const cp = ch.codePointAt(0)!;
+  let dot = false;
+  for (let ch of r.t) {
+    let cp = ch.codePointAt(0)!;
+    const none = cp > 127 && !chain.some((x) => x.face!.has(cp));
+    if (none && dot && MARK.test(ch)) continue;
+    if ((dot = none && LETTER.test(ch))) (ch = '.'), (cp = 46);
     // spaces and punctuation stay with the font around them when it has them
     let f: FontRef | null = cur && (cp <= 32 || cp === 0xa0 || (!/[\p{L}\p{N}]/u.test(ch) && cur.face!.has(cp))) ? cur : null;
     if (!f) for (const x of chain) if (x.face!.has(cp)) { f = x; break; }
     f ||= r.fb[0];
-    if (f !== cur && t) out.push({ ...r, t, f: cur!, fb: undefined }), (t = '');
+    if (f !== cur && t) out.push({ ...r, t, f: cur!, fb: undefined, own: r.f }), (t = '');
     cur = f;
     t += ch;
   }
-  if (t) out.push({ ...r, t, f: cur!, fb: undefined });
+  if (t) out.push({ ...r, t, f: cur!, fb: undefined, own: r.f });
   return out;
 };
 
@@ -176,7 +186,8 @@ const mkLine = (t: Tok[], w: number, end: boolean, fallback: Run): Line => {
   let a = 0;
   const runs = t.length ? t : [{ r: fallback } as Tok];
   for (const { r } of runs) {
-    const f = r.f.face!;
+    // in a line of set height a taller fallback font must not push the baseline down
+    const f = ((r.lh !== undefined && r.own) || r.f).face!;
     const lh = lineH(r);
     h = Math.max(h, lh);
     a = Math.max(a, f.asc * r.size);
