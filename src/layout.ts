@@ -3,6 +3,7 @@
 // react-pdf (column, stretch, flexShrink 1) so existing templates look the same.
 
 import type { Box, FontRef, Line, Run, Tok } from './build.ts';
+import { stdFace } from './face.ts';
 import { breaks } from './registry.ts';
 import { COMPLEX } from './shape.ts';
 import { len, type Len, type Style } from './style.ts';
@@ -71,10 +72,27 @@ export const textW = (r: Run, s: string): number => {
   return (w * r.size) / 1000 + ls;
 };
 
+/** The built-in font that stands in for characters no other font of a run has. */
+const builtIn = (f: FontRef): FontRef => ({ ...f, face: stdFace('Helvetica', f.w >= 600, f.i) });
+
+/** Whether the run's only font lacks a character that the built-in font has. */
+const lacks = (r: Run): boolean => {
+  const face = r.f.face!;
+  const std = stdFace('Helvetica', false, false)!;
+  if (face === std) return false;
+  for (let i = 0; i < r.t.length; i++) {
+    const cp = r.t.charCodeAt(i);
+    // control characters and soft hyphens are not drawn from another font
+    if (cp > 32 && cp !== 0xad && std.has(cp) && !face.has(cp)) return true;
+  }
+  return false;
+};
+
 /** Split a run with a fallback chain into runs of one font each. Spaces and
  * punctuation every font has stay with the font around them. */
 const byFont = (r: Run): Run[] => {
   if (!r.fb) return [r];
+  const chain = [...r.fb, builtIn(r.f)];
   const out: Run[] = [];
   let cur: FontRef | null = null;
   let t = '';
@@ -82,7 +100,7 @@ const byFont = (r: Run): Run[] => {
     const cp = ch.codePointAt(0)!;
     // spaces and punctuation stay with the font around them when it has them
     let f: FontRef | null = cur && (cp <= 32 || cp === 0xa0 || (!/[\p{L}\p{N}]/u.test(ch) && cur.face!.has(cp))) ? cur : null;
-    if (!f) for (const x of r.fb) if (x.face!.has(cp)) { f = x; break; }
+    if (!f) for (const x of chain) if (x.face!.has(cp)) { f = x; break; }
     f ||= r.fb[0];
     if (f !== cur && t) out.push({ ...r, t, f: cur!, fb: undefined }), (t = '');
     cur = f;
@@ -98,7 +116,7 @@ const tokens = (b: Box): Tok[] => {
   if (b.tok) return b.tok;
   const out: Tok[] = [];
   for (const r0 of b.runs!) {
-    for (const r of r0.fb ? byFont(r0) : [r0]) {
+    for (const r of r0.fb ? byFont(r0) : lacks(r0) ? byFont({ ...r0, fb: [r0.f] }) : [r0]) {
       const s = r.t;
       const n = s.length;
       let i = 0;

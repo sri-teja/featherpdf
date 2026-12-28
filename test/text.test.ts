@@ -137,3 +137,12 @@ test('long words use registered break points in the space after a phone number',
   }
   assert.equal(line(contact), original);
 });
+
+test('a character the font lacks is drawn from the built-in font', () => {
+  // U+0085 is an ellipsis from text decoded with the wrong character set
+  for (const t of ['₹…', '₹\u0085']) {
+    const p = parse(renderSync(h(Document, null, h(Page, null, h(Text, { style: { fontFamily: 'Rupee' } }, t)))));
+    assert.match(p.all, /\(\x85\)Tj/);
+    assert.match(p.all, /\/BaseFont\/Helvetica\//);
+  }
+});

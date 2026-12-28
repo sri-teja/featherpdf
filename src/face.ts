@@ -34,8 +34,13 @@ const WA: Record<number, number> = {
   0x2122: 153, 0x161: 154, 0x203a: 155, 0x153: 156, 0x17e: 158, 0x178: 159,
 };
 
+const UNASSIGNED = new Set([129, 141, 143, 144, 157]);
+
+// U+0080-U+009F are control characters, found in text that was Windows-1252 but
+// was decoded as Latin-1. They mean the character Windows has there: 0x85 is an
+// ellipsis. Five of them are unassigned.
 const winAnsi = (cp: number): number =>
-  cp < 128 ? (cp < 32 ? 32 : cp) : cp >= 160 && cp < 256 ? cp : WA[cp] || 63;
+  cp < 128 ? (cp < 32 ? 32 : cp) : cp < 256 && !(cp < 160 && UNASSIGNED.has(cp)) ? cp : WA[cp] || 63;
 
 class Std implements Face {
   asc: number;
