@@ -8,6 +8,7 @@
 import { _sketch, download, safeFilename, toBlob, type RenderOptions } from './index.ts';
 import type { Face } from './face.ts';
 import type { Img } from './image.ts';
+import { hasSpacing, spread } from './spacing.ts';
 import type { Sketch, SketchPage, TextItem } from './render.ts';
 
 export interface PreviewOptions extends RenderOptions {
@@ -138,8 +139,11 @@ const text = (g: CanvasRenderingContext2D, t: TextItem, fonts: Map<Face, string>
   g.scale(1, -1);
   g.font = fonts.get(t.f)!.replace('{size}', String(t.size));
   g.fillStyle = rgb(t.c);
-  if (t.ls) (g as any).letterSpacing = t.ls + 'px';
-  g.fillText(t.t, 0, 0);
+  if (t.ls && !hasSpacing(g)) for (const [c, x] of spread(g, t.t, t.ls)) g.fillText(c, x, 0);
+  else {
+    if (t.ls) g.letterSpacing = t.ls + 'px';
+    g.fillText(t.t, 0, 0);
+  }
   g.restore();
 };
 
