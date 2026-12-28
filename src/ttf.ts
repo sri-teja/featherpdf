@@ -59,6 +59,29 @@ const pair = (v: DataView, o: number, l: number, r: number): number | undefined 
   return v.getInt16(o + 16 + (c1 * v.getUint16(o + 14) + c2) * rec + adv);
 };
 
+const asText = (u: number | string): string => (typeof u === 'number' ? String.fromCodePoint(u) : u);
+
+/**
+ * The text each shaped glyph stands for. A syllable's letters go to its glyphs
+ * in reading order, whatever order they are drawn in, so copied text is right.
+ * A glyph without text would show up as a stray character in some viewers.
+ */
+const clusterTexts = (gl: Glyph[], textOf: (c: number) => string): string[] => {
+  const at = new Map<number, number[]>();
+  gl.forEach((x, i) => (at.get(x.c) || at.set(x.c, []).get(x.c)!).push(i));
+  const out: string[] = [];
+  for (const [c, ids] of at) {
+    const t = textOf(c);
+    let ch = [...t];
+    // right-to-left glyphs come last letter first
+    if (RTL.test(t)) ids.reverse();
+    // one Indic vowel sign can be drawn as two glyphs around its letter
+    else if (ch.length < ids.length) ch = [...t.normalize('NFD')];
+    ids.forEach((id, n) => (out[id] = (n === ids.length - 1 ? ch.slice(n).join('') : ch[n]) || '\u200b'));
+  }
+  return out;
+};
+
 class TTF implements Face {
   b: Uint8Array;
   v: DataView;
@@ -77,6 +100,8 @@ class TTF implements Face {
   cpg = new Map<number, number>();
   // per-document subset state (reset by fork)
   map = new Map<number, number>([[0, 0]]);
+  /** further codes of a glyph that stands for more than one text */
+  alt = new Map<string, number>();
   gids: number[] = [0];
   uni: (number | string)[] = [0];
   /** shaped text cache, shared by every document */
@@ -321,7 +346,20 @@ class TTF implements Face {
       this.map.set(g, n);
       this.gids.push(g);
       this.uni.push(text);
-    } else if (!this.uni[n] && text) this.uni[n] = text;
+    } else if (text && this.uni[n] !== text) {
+      const u = this.uni[n];
+      if (!u) this.uni[n] = text;
+      else if (typeof text === 'string' ? asText(u) !== text : typeof u === 'string' && u !== asText(text)) {
+        // A code has one text, so the glyph gets another code to stand for other text.
+        const key = g + '|' + text;
+        n = this.alt.get(key);
+        if (n === undefined) {
+          this.alt.set(key, (n = this.gids.length));
+          this.gids.push(g);
+          this.uni.push(text);
+        }
+      }
+    }
     return esc(n >> 8) + esc(n & 255);
   }
 
@@ -348,13 +386,13 @@ class TTF implements Face {
       }
       return kerned ? `[${r})]TJ` : r + ')Tj';
     }
-    // Shaped: glyph ids in visual order, each cluster's text on its first glyph
+    // Shaped: glyph ids in visual order, each cluster's text spread over its glyphs
     // (for copy and search), advances and mark offsets as TJ adjustments, and
     // vertical mark offsets as text rise.
     const k = 1000 / this.upm;
     const starts = [...new Set(gl.map((x) => x.c))].sort((a, b) => a - b);
     const end = (c: number) => starts.find((x) => x > c) ?? s.length;
-    const seen = new Set<number>();
+    const texts = clusterTexts(gl, (c) => s.slice(c, end(c)));
     let out = '';
     let tj = '';
     let str = '';
@@ -372,7 +410,7 @@ class TTF implements Face {
       if (tj) out += `[${tj}]TJ `;
       tj = '';
     };
-    for (const x of gl) {
+    gl.forEach((x, i) => {
       const r = Math.round((x.dy * k * size) / 10) / 100;
       if (r !== rise) {
         move();
@@ -383,11 +421,9 @@ class TTF implements Face {
       const dx = Math.round(x.dx * k);
       adj -= dx;
       move();
-      const first = !seen.has(x.c);
-      seen.add(x.c);
-      str += this.id(x.g, first ? s.slice(x.c, end(x.c)) : 0);
+      str += this.id(x.g, texts[i]);
       adj = this.w1000(x.g) - Math.round(x.ax * k) + dx;
-    }
+    });
     flush();
     if (rise) out += '0 Ts';
     else out = out.trimEnd();
@@ -397,6 +433,7 @@ class TTF implements Face {
   fork(): Face {
     const f = Object.create(this) as TTF;
     f.map = new Map([[0, 0]]);
+    f.alt = new Map();
     f.gids = [0];
     f.uni = [0];
     f.ec = new Map();

@@ -242,7 +242,7 @@ export class Ctx {
       k: k === 'link' ? 'view' : k,
       t: type,
       s,
-      inh: href ? inherit({ ...inh, ...LINK }, s) : inheritC(inh, s),
+      inh: k === 'link' ? inherit({ ...inh, ...LINK }, s) : inheritC(inh, s),
       c: [],
       p,
       href,

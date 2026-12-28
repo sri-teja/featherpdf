@@ -195,3 +195,22 @@ test('a fallback font keeps the baseline of a line with a set height', () => {
   assert.ok(y('Helvetica', 'x'));
   assert.equal(y(['Helvetica', 'Rupee'], '₹'), y('Helvetica', 'x'));
 });
+
+test('shaped text copies in reading order, without stray characters', { skip: !existsSync(UNI) || !hasPoppler }, async () => {
+  await enableShaping();
+  Font.register({ family: 'Copy', src: readFileSync(UNI) });
+  // the vowel sign is drawn before its letter, and is the same glyph in both syllables
+  const words = ['\u0930\u0935\u093f', '\u0932\u093f\u090f'];
+  const pdf = await renderToBuffer(h(Document, null, h(Page, null, ...words.map((w) => h(Text, { style: { fontFamily: 'Copy' } }, w)))));
+  for (const w of words) assert.ok(textOf(pdf).replaceAll('\u200b', '').includes(w), w);
+  // a viewer shows a code without text as a control character
+  const codes = [...parse(pdf).all.matchAll(/<([0-9a-f]{4})><[0-9a-f]+>/gi)].map((m) => m[1]);
+  assert.ok(new Set(codes).size >= 6);
+});
+
+test('a link without an address is underlined too', () => {
+  const draw = (src?: string) => parse(renderSync(h(Document, null, h(Page, null, h(Link, { src }, 'site'))))).all;
+  const colour = /0 0 1 (rg|RG)/;
+  assert.match(draw('https://a.b'), colour);
+  assert.match(draw(''), colour);
+});
