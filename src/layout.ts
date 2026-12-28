@@ -443,6 +443,9 @@ export const layout = (b: Box, W: number, H?: number, ref = W): void => {
     ch = ih ?? (img ? (iw * img.h) / img.w : 0);
   } else ch = flow(b, iw, ih, P[3] + B[3], P[0] + B[0]);
   b.h = H ?? clamp(ch + vy, s, 'Height', 0);
+  // minHeight made the box taller than its content: place the children in the final height.
+  // Wrapped lines stay at the top, as in react-pdf.
+  if (b.k === 'view' && H === undefined && b.h > ch + vy + 1e-6 && s.flexWrap !== 'wrap') flow(b, iw, b.h - vy, P[3] + B[3], P[0] + B[0]);
   // absolutely positioned children, against the padding box
   if (b.c.some((c) => c.abs)) {
     const pw = W - B[1] - B[3];

@@ -312,3 +312,19 @@ test('names with non-breaking spaces wrap at them when the callback returns plai
     breaks.hyphenate = undefined;
   }
 });
+
+test('minHeight rows and columns place their children in the final height', () => {
+  const kid = (style = {}) => h(View, { style: { width: 10, height: 10, ...style } });
+  const ys = (style: any, ...kids: any[]) => {
+    const box = new Ctx().box('view', { style, children: kids }, {})!;
+    layout(box, 100);
+    return [box.h, ...box.c.map(c => c.y)];
+  };
+  const row = { flexDirection: 'row', minHeight: 30 };
+  assert.deepEqual(ys({ ...row, alignItems: 'center' }, kid()), [30, 10]);
+  assert.deepEqual(ys({ ...row, alignItems: 'flex-end' }, kid(), kid({ alignSelf: 'flex-start' })), [30, 20, 0]);
+  assert.deepEqual(ys({ ...row, alignItems: 'center', borderTopWidth: 2, paddingBottom: 4 }, kid()), [30, 9]);
+  assert.deepEqual(ys({ minHeight: 40, justifyContent: 'space-between' }, kid(), kid()), [40, 0, 30]);
+  assert.deepEqual(ys({ ...row, alignItems: 'center' }, kid({ height: 50 })), [50, 0], 'taller content sets the height');
+  assert.deepEqual(ys({ ...row, alignItems: 'center', flexWrap: 'wrap' }, kid()), [30, 0], 'wrapped lines stay at the top');
+});
