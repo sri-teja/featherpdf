@@ -227,6 +227,13 @@ import { PDFViewer } from 'featherpdf/react';
 <PDFViewer mode="canvas" filename="order.pdf">…</PDFViewer> // always draw it ourselves ('native': always the browser's)
 ```
 
+If the document can't be drawn, printed or downloaded, `onError` gets the
+error, so you can show something else. Without it the error goes to the console.
+
+```jsx
+<PDFViewer onError={(error) => setFailed(true)}>…</PDFViewer>
+```
+
 The canvas view has its own toolbar, like a browser's PDF viewer:
 
 - thumbnails sidebar and the file name

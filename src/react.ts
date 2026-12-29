@@ -53,19 +53,24 @@ export const canShowPdf = (): boolean =>
   !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) &&
   !(navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)); // iPadOS reports a Mac
 
-const NativeView = ({ doc, width, height, showToolbar, filename, ...rest }: Record<string, any>) => {
-  const { url } = useRender(doc, { filename });
+const NativeView = ({ doc, width, height, showToolbar, filename, onError, ...rest }: Record<string, any>) => {
+  const { url, error } = useRender(doc, { filename });
+  React.useEffect(() => void (error && (onError || console.error)(error)), [error]);
   return h('iframe', { width, height, ...rest, src: url ? (showToolbar ? url : url + '#toolbar=0') : undefined, title: filename || 'PDF' });
 };
 
 /** Pages drawn by featherpdf itself, with its own toolbar: no PDF is built, works on phones. */
-const CanvasView = ({ doc, width, height, style, filename, showToolbar, ...rest }: Record<string, any>) => {
+const CanvasView = ({ doc, width, height, style, filename, showToolbar, onError, ...rest }: Record<string, any>) => {
   const ref = React.useRef<HTMLDivElement>(null);
   const view = React.useRef<Promise<import('./preview.ts').Viewer | undefined> | undefined>(undefined);
+  const report = React.useRef(onError);
+  report.current = onError;
   React.useEffect(() => {
     const el = ref.current!;
     let live = true;
-    view.current = import('./preview.ts').then((m) => (live ? m.mountViewer(el, doc, { filename, toolbar: showToolbar }) : undefined));
+    const fail = (e: unknown) => (report.current || console.error)(e);
+    view.current = import('./preview.ts').then((m) => (live ? m.mountViewer(el, doc, { filename, toolbar: showToolbar, onError: fail }) : undefined));
+    view.current.catch((e) => live && fail(e));
     return () => {
       live = false;
       view.current?.then((v) => v?.destroy());

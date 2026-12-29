@@ -209,3 +209,12 @@ test('contained logos respect left top alignment', () => {
     h(Image, { src, style: { width: 100, height: 40, objectFit: 'contain', objectPosition: 'left top' } })))));
   assert.match(p.all, /40 0 0 40 0 160 cm/);
 });
+
+test('an element that throws rejects toBlob instead of throwing at the caller', async () => {
+  const { pdf, toBlob } = await import('../src/index.ts');
+  const Bad = () => {
+    throw new Error('bad document');
+  };
+  await assert.rejects(toBlob(h(Bad, null)), /bad document/);
+  await assert.rejects(pdf(h(Bad, null)).toBlob(), /bad document/);
+});

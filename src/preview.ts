@@ -332,6 +332,8 @@ export const printDoc = async (doc: unknown, o: RenderOptions = {}): Promise<voi
 export interface ViewerOptions extends RenderOptions {
   /** show the toolbar (default true) */
   toolbar?: boolean;
+  /** called when the document can't be shown, printed or downloaded, once per document (default: console.error) */
+  onError?: (error: unknown) => void;
 }
 
 export type FitMode = 'width' | 'page';
@@ -479,8 +481,8 @@ export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}
   const inB = btn('in', 'Zoom in', () => step(1));
   const fitB = btn('page', 'Fit to page', () => v.fit(mode === 'width' ? 'page' : 'width'));
   const sideB = btn('side', 'Thumbnails', () => toggleSide());
-  const downB = btn('down', 'Download', () => void v.download());
-  const printB = btn('print', 'Print', () => void v.print());
+  const downB = btn('down', 'Download', () => void v.download().catch(fail));
+  const printB = btn('print', 'Print', () => void v.print().catch(fail));
   const moreB = btn('more', 'More actions', () => (menu ? closeMenu() : openMenu()));
   moreB.setAttribute('aria-haspopup', 'menu');
   const bar = el_('div', 'fpdf-bar');
@@ -497,6 +499,12 @@ export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}
   let rot = 0;
   let two = false;
   let run = 0;
+  let failed = 0;
+  const fail = (e: unknown) => {
+    if (failed === run) return;
+    failed = run;
+    (o.onError || console.error)(e);
+  };
   let boxes: HTMLElement[] = [];
   let at = 0; // current page index
 
@@ -540,6 +548,13 @@ export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}
     }
   };
   const paintView = (v: PV) => {
+    try {
+      paint(v);
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const paint = (v: PV) => {
     ensureLayer(v);
     if (v.k === scale && v.cv) return;
     const c = canvas(v.p, v.p.W * scale, st!.ratio || ratio(), st!.sk, st!.fonts, st!.bms);
@@ -885,8 +900,7 @@ export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}
         show(mode ? fitScale(mode) : scale);
         thumbs();
       },
-      (e) => console.error(e),
-    );
+    ).catch((e) => n === run && fail(e));
   };
 
   const busy = (b: HTMLButtonElement, p: Promise<void>) => {

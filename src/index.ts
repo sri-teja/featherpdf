@@ -85,7 +85,8 @@ type Doc = unknown;
 type Source = Doc | Uint8Array | Blob;
 
 /** Render to bytes. */
-export const render = (doc: Doc, opts?: RenderOptions): Promise<Uint8Array> => Promise.resolve(core(doc, env, opts));
+// async, so an element that throws rejects the promise instead of throwing at the caller
+export const render = async (doc: Doc, opts?: RenderOptions): Promise<Uint8Array> => core(doc, env, opts);
 
 /** @internal laid-out pages for featherpdf/preview */
 export const _sketch = (doc: Doc, opts?: RenderOptions) => Promise.resolve(sketch(doc, env, opts));
