@@ -539,7 +539,7 @@ const flow = (b: Box, iw: number, ih: number | undefined, ox: number, oy: number
   if (s.flexWrap === 'wrap') {
     // Resolve nested percentage cells against the available line width.
     // Use the same bases for line breaking and final placement.
-    const bases = kids.map((c) => len(c.s.flexBasis, pw) ?? explicitW(c, pw) ?? Math.min(iw, maxContent(c, pw)));
+    const bases = kids.map((c) => basisW(c, pw, iw) ?? explicitW(c, pw) ?? Math.min(iw, maxContent(c, pw)));
     // break into lines at each child's base size, then lay out each line as its own row
     const rg = len(s.rowGap, iw) || 0;
     const lines: number[][] = [[]];
@@ -561,13 +561,22 @@ const flow = (b: Box, iw: number, ih: number | undefined, ox: number, oy: number
   return rowLine(b, kids, M, iw, ih, ox, oy, gap, al);
 };
 
+/** flexBasis of a row's child. Never less than its padding and borders, so `flex: 1` columns share only what is left. */
+const basisW = (c: Box, pw: number, iw: number): number | undefined => {
+  const v = len(c.s.flexBasis, pw);
+  if (v === undefined) return v;
+  const P = sides(c.s, 'padding', iw);
+  const B = borders(c.s);
+  return Math.max(v, P[1] + P[3] + B[1] + B[3]);
+};
+
 const rowLine = (b: Box, kids: Box[], M: number[][], iw: number, ih: number | undefined, ox: number, oy: number, gap: number, al: (c: Box) => string, bases?: number[]): number => {
   const jc = b.s.justifyContent || 'flex-start';
   const n = kids.length;
   // Intrinsic columns resolve percentage descendants against the container
   // before flex shrink distributes negative space across siblings.
   const pw = b.pr ?? iw;
-  const size = bases ?? kids.map((c) => len(c.s.flexBasis, pw) ?? explicitW(c, pw) ?? maxContent(c, pw));
+  const size = bases ?? kids.map((c) => basisW(c, pw, iw) ?? explicitW(c, pw) ?? maxContent(c, pw));
   const natural = size.slice();
   let used = gap * Math.max(0, n - 1);
   kids.forEach((c, i) => (used += size[i] + M[i][1] + M[i][3]));
@@ -610,15 +619,19 @@ const rowLine = (b: Box, kids: Box[], M: number[][], iw: number, ih: number | un
   let rest = iw;
   kids.forEach((c, i) => (rest -= c.w + M[i][1] + M[i][3]));
   rest -= gap * Math.max(0, n - 1);
-  const [lead, between] = JUSTIFY(jc, rest, n);
+  // Auto margins take the free space before justifyContent does.
+  let autos = 0;
+  if (rest > 0) for (const c of kids) autos += +!!c.s.autoLeft + +!!c.s.autoRight;
+  const each = autos ? rest / autos : 0;
+  const [lead, between] = JUSTIFY(jc, autos ? 0 : rest, n);
   let x = ox + lead;
   kids.forEach((c, i) => {
     const m = M[i];
     const a = al(c);
     const space = lineHt - m[0] - m[2] - c.h;
-    c.x = x + m[3];
+    c.x = x + m[3] + (c.s.autoLeft ? each : 0);
     c.y = oy + m[0] + (a === 'center' ? space / 2 : a === 'flex-end' ? space : 0);
-    x = c.x + c.w + m[1] + gap + between;
+    x = c.x + c.w + m[1] + (c.s.autoRight ? each : 0) + gap + between;
     shift(c, iw, ih);
   });
   return lineHt;

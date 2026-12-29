@@ -42,6 +42,27 @@ test('auto left margin right-aligns an intrinsic row', () => {
   assert.equal(box.c[0].x, 440);
 });
 
+test('auto margins in a row take the free space before justifyContent', () => {
+  const xs = (row: object, ...kids: object[]) => {
+    const box = new Ctx().box('view', { style: { flexDirection: 'row', ...row },
+      children: kids.map(style => h(View, { style: { width: 100, height: 10, ...style } })) }, {})!;
+    layout(box, 500);
+    return box.c.map(c => c.x);
+  };
+  assert.deepEqual(xs({}, { marginLeft: 'auto' }), [400]);
+  assert.deepEqual(xs({}, {}, { marginLeft: 'auto' }), [0, 400]);
+  assert.deepEqual(xs({}, { marginHorizontal: 'auto' }), [200]);
+  assert.deepEqual(xs({ justifyContent: 'center' }, { marginRight: 'auto' }, {}), [0, 400]);
+  assert.deepEqual(xs({}, { width: 300, flexShrink: 0 }, { width: 300, flexShrink: 0, marginLeft: 'auto' }), [0, 300]);
+});
+
+test('flex: 1 columns share what is left after their padding and borders', () => {
+  const box = new Ctx().box('view', { style: { flexDirection: 'row' },
+    children: [{ flex: 1, paddingRight: 30 }, { flex: 1, paddingLeft: 8, borderRightWidth: 2 }, { flex: 1 }].map(style => h(View, { style })) }, {})!;
+  layout(box, 340);
+  assert.deepEqual(box.c.map(c => c.w), [130, 110, 100]);
+});
+
 test('wrapped table paginates whole flex lines and repeats its nested header', () => {
   const cell = (label: string, height: number) =>
     h(Text, { style: { width: '50%', height, fontSize: 8 } }, label);
