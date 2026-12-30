@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { createServer } from 'node:http';
 import React from 'react';
-import { contentDisposition, Document, enableHooks, Font, Image, Link, Page, renderSync, renderToBuffer, safeFilename, sendPdf, Text, View } from '../src/node.ts';
+import { clearImageCache, contentDisposition, Document, enableHooks, Font, Image, Link, Page, renderSync, renderToBuffer, safeFilename, sendPdf, Text, View } from '../src/node.ts';
 import { png } from '../scripts/fixtures.ts';
 import { h, parse } from './helpers.ts';
 
@@ -261,5 +262,50 @@ test('a page break under a repeated header still splits a long block', { skip: !
     const all = pages.join('\n');
     for (let i = 1; i <= 90; i++) assert.equal(all.match(new RegExp(`Row ${i}\\b`, 'g'))?.length, 1, `row ${i}`);
     assert.ok(pages.slice(1).every((p) => p.includes('HEAD')));
+  }
+});
+
+test('images given as an address with headers are downloaded once and reused', async () => {
+  const hits: Record<string, number> = {};
+  const big = png(1000, 1000, 3, (x, y) => [(x * 7919 + y * 104729) % 251, (x * y) % 253, (x * 31 + y * y) % 247]);
+  let status = 200;
+  const server = createServer((q, r) => {
+    hits[q.url!] = (hits[q.url!] || 0) + 1;
+    r.statusCode = status;
+    r.end(q.url!.startsWith('/big') ? big : png(4, 4, 3, () => [255, 0, 0]));
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', () => ok()));
+  const at = `http://127.0.0.1:${(server.address() as any).port}`;
+  const draw = (path: string, more: any = {}) => renderToBuffer(h(Document, null, ...[1, 2].map(() =>
+    h(Page, null, h(Image, { src: { uri: at + path, method: 'GET', headers: { 'Cache-Control': 'no-cache' }, ...more }, style: { width: 40 } })))));
+  const warn = console.warn;
+  try {
+    clearImageCache();
+    const first = await draw('/logo');
+    assert.deepEqual(await draw('/logo'), first);
+    assert.equal(hits['/logo'], 1, 'one download for two pages and two documents');
+    assert.equal(parse(first).all.match(/\/Subtype\/Image/g)?.length, 1, 'stored once');
+    await draw('/logo', { headers: { Authorization: 'other' } });
+    assert.equal(hits['/logo'], 2, 'other headers are another image');
+    await draw('/post', { method: 'POST' });
+    assert.equal(hits['/post'], 2, 'only plain downloads are reused');
+    console.warn = () => {};
+    status = 500;
+    await draw('/late');
+    status = 200;
+    await draw('/late');
+    assert.equal(hits['/late'], 2, 'a failed download is tried again');
+    // More than the store holds: the oldest go, the newest stay.
+    const n = Math.ceil((48 << 20) / big.length) + 2;
+    for (let i = 0; i < n; i++) await draw('/big' + i);
+    await draw('/big' + (n - 1));
+    await draw('/big0');
+    assert.equal(hits['/big' + (n - 1)], 1);
+    assert.equal(hits['/big0'], 2);
+    assert.ok(n < 64, `store limited by size, ${n} images of ${big.length} bytes`);
+  } finally {
+    console.warn = warn;
+    clearImageCache();
+    server.close();
   }
 });

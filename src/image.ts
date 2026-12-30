@@ -332,12 +332,24 @@ export const fit = (i: Img, w: number, h: number, dpi: number, q: number, z: Cod
 const cache = new Map<string, P<Img>>();
 const ids = new WeakMap<object, string>();
 const MAX = 64;
+const MAX_BYTES = 48 << 20;
+const sizes = new Map<string, number>();
+let held = 0;
+
+const drop = (key: string) => {
+  held -= sizes.get(key) || 0;
+  sizes.delete(key);
+  cache.delete(key);
+};
 
 export const imageKey = (src: unknown): string | undefined => {
   if (typeof src === 'string') return src.length > 256 ? 'd' + src.length + ':' + fnv(new TextEncoder().encode(src)) : src;
   if (src && typeof src === 'object') {
     let k = ids.get(src);
     if (!k) {
+      const { uri, url = uri, method, headers, body } = src as Record<string, any>;
+      // Requests other than a plain download, or with a body, are always sent.
+      if (typeof url === 'string') return body || (method && !/^get$/i.test(method)) ? undefined : imageKey(url + (headers ? '\n' + JSON.stringify([...new Headers(headers)]) : ''));
       const b = src instanceof ArrayBuffer ? new Uint8Array(src) : ArrayBuffer.isView(src) ? new Uint8Array(src.buffer, src.byteOffset, src.byteLength) : undefined;
       if (!b) return undefined;
       k = 'b' + b.length + ':' + fnv(b);
@@ -353,11 +365,24 @@ export const cached = (key: string | undefined, make: () => P<Img>): P<Img> => {
   let x = cache.get(key);
   if (!x) {
     x = make();
-    if (cache.size >= MAX) cache.delete(cache.keys().next().value!);
+    if (cache.size >= MAX) drop(cache.keys().next().value!);
     cache.set(key, x);
-    if (x instanceof Promise) x.catch(() => cache.delete(key));
+    const own = x;
+    const keep = (i: Img) => {
+      if (cache.get(key) !== own) return;
+      const n = i.b.length + (i.m?.b.length || 0) + (i.raw && i.raw !== i.b ? i.raw.length : 0);
+      sizes.set(key, n);
+      held += n;
+      while (held > MAX_BYTES && cache.size) drop(cache.keys().next().value!);
+    };
+    if (x instanceof Promise) x.then(keep, () => cache.get(key) === own && drop(key));
+    else keep(x);
   }
   return x;
 };
 
-export const clearImageCache = () => cache.clear();
+export const clearImageCache = () => {
+  cache.clear();
+  sizes.clear();
+  held = 0;
+};
