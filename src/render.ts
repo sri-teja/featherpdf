@@ -151,9 +151,45 @@ const splitKids = (kids: Box[], limit: number, wrapped = false, followed = false
       if (h) head.push(h);
       return [head, t ? [t, ...rest] : h ? rest : [c, ...rest]];
     }
-    placed = true;
+    // Repeated blocks do not count: a break right after them is already at the top.
+    if (!c.fixed) placed = true;
   }
   return [kids, []];
+};
+
+/** Repeated blocks inside `b` that take up room on the page. */
+const repeated = (b: Box): Box[] =>
+  b.fixed || b.k !== 'view' ? [] : b.c.flatMap((c) => (c.abs ? [] : c.fixed ? [c] : repeated(c)));
+
+/** `b` without the blocks in `drop`, ready to be laid out again. */
+const without = (b: Box, drop: Set<Box>): Box =>
+  b.c.length ? { ...b, mc: undefined, c: b.c.filter((c) => !drop.has(c)).map((c) => (c.fixed ? c : without(c, drop))) } : b;
+
+/** The part of `b` before its first content: only repeated blocks. */
+const lead = (b: Box): Box => {
+  const c: Box[] = [];
+  for (const k of b.c) {
+    if (k.fixed && !k.abs) c.push(k);
+    else if (!k.abs) {
+      if (repeated(k).length) c.push(lead(k));
+      break;
+    }
+  }
+  return { ...b, mc: undefined, c, s: { ...b.s, marginBottom: 0, paddingBottom: 0, borderBottomWidth: 0 } };
+};
+
+/** Split off the first content of a box that fits on no page, so that only this piece overflows. */
+const force = (b: Box): [Box, Box | null] => {
+  const i = b.c.findIndex((c) => !c.abs && !c.fixed);
+  if (i < 0 || b.k !== 'view' || b.fixed || !b.wrap || isRow(b) || b.s.height !== undefined) return [b, null];
+  const [h, t] = force(b.c[i]);
+  const rest = b.c.slice(i + 1).filter((c) => !c.abs);
+  if (!t && !rest.some((c) => !c.fixed)) return [b, null];
+  const top = b.c.slice(0, i);
+  return [
+    { ...b, mc: undefined, c: [...top, h], s: { ...b.s, marginBottom: 0, paddingBottom: 0, borderBottomWidth: 0 } },
+    continuation({ ...b, c: [...top.filter((c) => !c.abs), ...(t ? [t] : []), ...rest] }),
+  ];
 };
 
 /** One page element to one or more page boxes. */
@@ -181,6 +217,7 @@ const paginate = (page: Box, W: number, H: number): Box[] => {
   // piece split off at the break, which is new and gets its own layout.
   let laid = false;
   let fresh: Box | undefined;
+  const shown = new Set<Box>();
   for (let guard = 0; guard < 10000; guard++) {
     const pg: Box = { ...page, c: [...before, ...rest, ...after] };
     if (laid && fresh) layout(fresh, fresh.w, undefined, W - P[1] - P[3] - B[1] - B[3]);
@@ -190,13 +227,39 @@ const paginate = (page: Box, W: number, H: number): Box[] => {
     const kids = pg.c.slice(0, before.length + rest.length);
     let [head, tail] = splitKids(kids, bottom - afterH);
     if (rest.length && head.length <= before.length) {
-      // nothing fits: place the first block anyway (it overflows) to make progress
-      head = [...before, rest[0]];
-      tail = rest.slice(1);
+      // Repeated blocks may leave no room for the content. Print each one
+      // once, then stop repeating the tallest if that lets the content fit.
+      const first = rest[0];
+      const inner = repeated(first);
+      const all = [...before, ...after, ...inner];
+      if (all.length) {
+        const width = W - P[1] - P[3] - B[1] - B[3];
+        const room = bottom - P[0] - B[0];
+        const bare = inner.length ? without(first, new Set(inner)) : first;
+        if (inner.length) layout(bare, first.w, undefined, width);
+        if (first.fixed || bare.h <= room + 1e-6 || splitBox(bare, room, true)[0]) {
+          const unseen = inner.some((c) => !shown.has(c));
+          if (!out.length || unseen) {
+            const top = unseen ? [...before, lead(first)] : before;
+            out.push({ ...page, c: [...top, ...after, ...pinned] });
+            for (const c of inner) shown.add(c);
+          }
+          const tallest = all.reduce((a, c) => (c.h > a.h ? c : a));
+          for (const list of [before, after]) if (list.includes(tallest)) list.splice(list.indexOf(tallest), 1);
+          fresh = undefined;
+          if (inner.length) rest = [(fresh = without(first, new Set([tallest]))), ...rest.slice(1)];
+          continue;
+        }
+      }
+      // nothing fits: place the first piece anyway (it overflows) to make progress
+      const [h, t] = force(first);
+      head = [...before, h];
+      tail = [...(t ? [t] : []), ...rest.slice(1)];
     }
     out.push({ ...page, c: [...head, ...after, ...pinned] });
     if (!tail.length) break;
     fresh = kids.includes(tail[0]) ? undefined : tail[0];
+    for (const c of head) for (const k of repeated(c)) shown.add(k);
     for (const c of head.slice(before.length)) if (c.fixed) before.push(c);
     rest = tail;
   }

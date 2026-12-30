@@ -218,3 +218,48 @@ test('an element that throws rejects toBlob instead of throwing at the caller', 
   await assert.rejects(toBlob(h(Bad, null)), /bad document/);
   await assert.rejects(pdf(h(Bad, null)).toBlob(), /bad document/);
 });
+
+const tallHeader = (height: number) => h(View, { fixed: true, style: { height } }, h(Text, null, 'COMPANY'));
+const pageTexts = (pdf: Uint8Array) => textOf(pdf).split('\f').slice(0, -1);
+
+test('a repeated header that fills the page is printed once and no row is lost', { skip: !hasPoppler }, () => {
+  const small = () => h(Text, { fixed: true }, 'COLUMNS');
+  const cases: Record<string, any[]> = {
+    'before the rows': [tallHeader(820), small(), ...rows(60)],
+    'after a title': [h(Text, null, 'TITLE'), tallHeader(815), h(View, null, small(), ...rows(60))],
+    'inside the table': [h(View, null, tallHeader(820), small(), ...rows(60))],
+    'two that only fill it together': [tallHeader(420), h(View, { fixed: true, style: { height: 410 } }, h(Text, null, 'BILL TO')), small(), ...rows(60)],
+    'as a footer': [small(), ...rows(60), tallHeader(820)],
+    'above a block taller than the page': [h(View, null, tallHeader(300), h(View, { wrap: false, style: { height: 1200 } }), h(View, null, small(), ...rows(60)))],
+    'filling the page above such a block': [h(View, null, tallHeader(820), h(View, { wrap: false, style: { height: 1200 } }), h(View, null, small(), ...rows(60)))],
+    'taller than the page': [tallHeader(1500), small(), ...rows(60)],
+  };
+  for (const [name, kids] of Object.entries(cases)) {
+    const pages = pageTexts(renderSync(h(Document, null, h(Page, null, ...kids))));
+    const all = pages.join('\n');
+    for (let i = 1; i <= 60; i++) assert.equal(all.match(new RegExp(`Row ${i}\\b`, 'g'))?.length, 1, `${name}: row ${i}`);
+    assert.ok(all.includes('COMPANY'), `${name}: header printed`);
+    assert.ok(pages.length <= 7, `${name}: ${pages.length} pages`);
+    assert.ok(pages[pages.length - 1].includes('COLUMNS'), `${name}: small header still repeats`);
+  }
+});
+
+test('a header that leaves room keeps repeating, also above a block too tall for any page', { skip: !hasPoppler }, () => {
+  for (const body of [rows(90), [h(View, { wrap: false, style: { height: 1200 } }, h(Text, null, 'BIG')), ...rows(60)]]) {
+    const pages = pageTexts(renderSync(h(Document, null, h(Page, null, tallHeader(200), ...body))));
+    assert.ok(pages.length > 1 && pages.every((p) => p.includes('COMPANY')));
+  }
+});
+
+test('a page break under a repeated header still splits a long block', { skip: !hasPoppler }, () => {
+  const block = (inner: any[]) => h(View, { break: true }, ...inner);
+  for (const kids of [
+    [h(Text, { fixed: true }, 'HEAD'), h(Text, null, 'INTRO'), block(rows(90))],
+    [h(Text, null, 'INTRO'), h(View, null, h(Text, { fixed: true }, 'HEAD'), block(rows(90)))],
+  ]) {
+    const pages = pageTexts(renderSync(h(Document, null, h(Page, null, ...kids))));
+    const all = pages.join('\n');
+    for (let i = 1; i <= 90; i++) assert.equal(all.match(new RegExp(`Row ${i}\\b`, 'g'))?.length, 1, `row ${i}`);
+    assert.ok(pages.slice(1).every((p) => p.includes('HEAD')));
+  }
+});
