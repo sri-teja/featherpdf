@@ -113,3 +113,9 @@ export declare const clearImageCache: () => void;
  * Node finds harfbuzzjs on its own when installed. Also preloads it.
  */
 export declare function enableShaping(load?: () => Promise<unknown>): Promise<boolean>;
+
+/**
+ * A stand-in for browsers without CompressionStream (Safari before 16.4),
+ * e.g. `enableCompression(() => import('fflate'))`. Loaded only in those browsers.
+ */
+export declare function enableCompression(load: () => Promise<unknown>): void;

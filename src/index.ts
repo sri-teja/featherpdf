@@ -2,7 +2,7 @@
 // CompressionStream, so no compression library is shipped at all.
 
 import { render as core, sketch, type Env, type RenderOptions } from './core.ts';
-import { safeFilename } from './common.ts';
+import { _zlib, safeFilename } from './common.ts';
 import type { Shrink } from './image.ts';
 import { fail, type P } from './util.ts';
 
@@ -16,6 +16,9 @@ export type { RenderOptions } from './core.ts';
 
 const pipe = (d: Uint8Array, s: CompressionStream | DecompressionStream): Promise<Uint8Array> =>
   new Response(new Blob([d as BlobPart]).stream().pipeThrough(s)).arrayBuffer().then((b) => new Uint8Array(b));
+
+const native = () => typeof CompressionStream !== 'undefined';
+const zlib = () => _zlib() || fail('this browser has no CompressionStream; see enableCompression');
 
 const b64 = (s: string): Uint8Array => {
   const bin = atob(s);
@@ -75,8 +78,8 @@ const env: Env = {
       return pad ? bytes : bytes.subarray(0, data.length);
     },
   },
-  deflate: (d) => pipe(d, new CompressionStream('deflate')),
-  inflate: (d) => pipe(d, new DecompressionStream('deflate')),
+  deflate: (d) => native() ? pipe(d, new CompressionStream('deflate')) : zlib().then((z) => z.zlibSync(d)),
+  inflate: (d) => native() ? pipe(d, new DecompressionStream('deflate')) : zlib().then((z) => z.unzlibSync(d)),
   load,
   shrink,
 };

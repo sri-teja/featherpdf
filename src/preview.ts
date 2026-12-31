@@ -332,6 +332,8 @@ export const printDoc = async (doc: unknown, o: RenderOptions = {}): Promise<voi
 export interface ViewerOptions extends RenderOptions {
   /** show the toolbar (default true) */
   toolbar?: boolean;
+  /** zoom to open at, 1 is 100%; a page too wide for the viewer is shrunk to fit (default: fit to width) */
+  zoom?: number;
   /** called when the document can't be shown, printed or downloaded, once per document (default: console.error) */
   onError?: (error: unknown) => void;
 }
@@ -495,7 +497,7 @@ export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}
   let cur = doc;
   let st: State | undefined;
   let scale = 0; // CSS px per point
-  let mode: FitMode | null = 'width';
+  let mode: FitMode | 'open' | null = o.zoom ? 'open' : 'width';
   let rot = 0;
   let two = false;
   let run = 0;
@@ -509,12 +511,12 @@ export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}
   let at = 0; // current page index
 
   const dims = (p: SketchPage) => (rot % 180 ? [p.H, p.W] : [p.W, p.H]);
-  const fitScale = (m: FitMode) => {
+  const fitScale = (m: FitMode | 'open') => {
     const n = two ? 2 : 1;
     const w = Math.max(...st!.sk.pages.map((p) => dims(p)[0])) * n;
     const h = Math.max(...st!.sk.pages.map((p) => dims(p)[1]));
     const sw = (scroller.clientWidth - 2 * GAP - GAP * (n - 1)) / w;
-    return Math.max(0.05, m === 'page' ? Math.min(sw, (scroller.clientHeight - 2 * GAP) / h) : sw);
+    return Math.max(0.05, m === 'page' ? Math.min(sw, (scroller.clientHeight - 2 * GAP) / h) : m === 'open' ? Math.min(sw, o.zoom! * PX) : sw);
   };
   // Pages: a box of the right size each; the text layer is built once and
   // scaled with CSS, and canvases are painted only near the view (and

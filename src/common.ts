@@ -29,6 +29,18 @@ export const enableShaping = (load?: () => Promise<unknown>): Promise<boolean> =
   return Promise.resolve(loadShaper());
 };
 
+type Zlib = { zlibSync(d: Uint8Array): Uint8Array; unzlibSync(d: Uint8Array): Uint8Array };
+let zlib: (() => Promise<unknown>) | undefined;
+
+/**
+ * A stand-in for browsers without CompressionStream (Safari before 16.4),
+ * e.g. `enableCompression(() => import('fflate'))`. Loaded only in those browsers.
+ */
+export const enableCompression = (load: () => Promise<unknown>): void => void (zlib = load);
+
+/** @internal */
+export const _zlib = () => zlib?.() as Promise<Zlib> | undefined;
+
 const RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i;
 
 /** A filename that is safe on every OS and always ends in .pdf. */

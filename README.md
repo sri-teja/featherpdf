@@ -187,6 +187,15 @@ Shaped words are cached, and right-to-left lines are ordered with numbers and
 Latin words kept left-to-right. Text stays selectable and searchable. Call
 `await enableShaping()` before `renderSync` if a document needs shaping.
 
+**Safari before 16.4** has no `CompressionStream`. To support it, install
+[fflate](https://github.com/101arrowz/fflate) and point to it. Other browsers
+never load it:
+
+```js
+import { enableCompression } from 'featherpdf';
+enableCompression(() => import('fflate'));
+```
+
 **Trim font files once.** Many font files carry scripts you never print. Cut
 them down ahead of time with [fontTools](https://github.com/fonttools/fonttools)
 and load the smaller file; it parses faster and downloads faster:
@@ -245,7 +254,8 @@ The canvas view has its own toolbar, like a browser's PDF viewer:
   (including the file size, worked out only when the dialog is opened)
 
 Ctrl/⌘ + scroll, trackpad pinch and Ctrl/⌘ `+` `-` `0` zoom too; Ctrl/⌘ `\`
-switches the fit. Print works on phones as well: the pages are drawn at print
+switches the fit. It opens at fit to width; `zoom={1}` opens it at 100%, or smaller
+if the page would not fit the width. Print works on phones as well: the pages are drawn at print
 resolution and only they are printed. `showToolbar={false}` hides the toolbar.
 
 Over each page sits an invisible text layer, placed word by word where the

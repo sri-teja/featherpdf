@@ -22,6 +22,8 @@ export function printDoc(doc: unknown, o?: RenderOptions): Promise<void>;
 export interface ViewerOptions extends RenderOptions {
   /** show the toolbar (default true) */
   toolbar?: boolean;
+  /** zoom to open at, 1 is 100%; a page too wide for the viewer is shrunk to fit (default: fit to width) */
+  zoom?: number;
 }
 
 export type FitMode = 'width' | 'page';
