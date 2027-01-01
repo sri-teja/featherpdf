@@ -243,6 +243,13 @@ error, so you can show something else. Without it the error goes to the console.
 <PDFViewer onError={(error) => setFailed(true)}>…</PDFViewer>
 ```
 
+Print uses the page's `window.print()`. Where that can't print the page, such as
+a desktop shell that replaces it, `onPrint` gets the finished PDF instead:
+
+```jsx
+<PDFViewer mode="canvas" onPrint={(pdf, filename) => printInShell(pdf, filename)}>…</PDFViewer>
+```
+
 The canvas view has its own toolbar, like a browser's PDF viewer:
 
 - thumbnails sidebar and the file name
@@ -269,7 +276,7 @@ document opens in about 45 ms and zooms in about 15 ms.
 The preview code (8 KB gzipped) loads only when it's used. Without React,
 `featherpdf/preview` has:
 
-- `mountViewer(el, doc, { filename })`: the whole viewer with its toolbar
+- `mountViewer(el, doc, { filename, onPrint })`: the whole viewer with its toolbar
   inside `el`; returns `{ update, zoomIn, zoomOut, fit, goTo, rotate, twoPage,
   print, download, destroy }`.
 - `printDoc(doc)`: print without showing anything.

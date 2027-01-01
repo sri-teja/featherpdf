@@ -24,6 +24,11 @@ export interface ViewerOptions extends RenderOptions {
   toolbar?: boolean;
   /** zoom to open at, 1 is 100%; a page too wide for the viewer is shrunk to fit (default: fit to width) */
   zoom?: number;
+  /**
+   * prints instead of the viewer: gets the finished PDF and its file name. For apps whose
+   * window.print() can't print the page, such as desktop shells that replace it.
+   */
+  onPrint?: (pdf: Blob, filename: string) => void | Promise<void>;
 }
 
 export type FitMode = 'width' | 'page';

@@ -334,6 +334,11 @@ export interface ViewerOptions extends RenderOptions {
   toolbar?: boolean;
   /** zoom to open at, 1 is 100%; a page too wide for the viewer is shrunk to fit (default: fit to width) */
   zoom?: number;
+  /**
+   * prints instead of the viewer: gets the finished PDF and its file name. For apps whose
+   * window.print() can't print the page, such as desktop shells that replace it.
+   */
+  onPrint?: (pdf: Blob, filename: string) => void | Promise<void>;
   /** called when the document can't be shown, printed or downloaded, once per document (default: console.error) */
   onError?: (error: unknown) => void;
 }
@@ -928,7 +933,14 @@ export const mountViewer = (el: HTMLElement, doc: unknown, o: ViewerOptions = {}
       two = on;
       if (st) show(mode ? fitScale(mode) : scale, 'page');
     },
-    print: () => busy(printB, st ? printState(st) : prepare(cur, o).then(printState)),
+    print: () => {
+      const { onPrint } = o;
+      if (onPrint) {
+        const filename = safeFilename(viewerName());
+        return busy(printB, toBlob(cur, { ...o, filename }).then((pdf) => onPrint(pdf, filename)));
+      }
+      return busy(printB, st ? printState(st) : prepare(cur, o).then(printState));
+    },
     download: () => busy(downB, download(cur as any, viewerName())),
     destroy: () => {
       run++;

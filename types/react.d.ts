@@ -12,9 +12,10 @@ export function BlobProvider(p: { document: unknown; filename?: string; children
  * print, search); 'canvas' draws the pages with featherpdf itself (no PDF is
  * built; works on phones); 'auto' (default) picks native where browsers show
  * PDFs well and canvas elsewhere. `zoom` is the zoom canvas opens at (1 is
- * 100%); without it the page fills the width.
+ * 100%); without it the page fills the width. `onPrint` takes over canvas's
+ * print button: it gets the finished PDF and its file name.
  */
-export function PDFViewer(p: { children: unknown; mode?: 'auto' | 'native' | 'canvas'; width?: number | string; height?: number | string; showToolbar?: boolean; zoom?: number; filename?: string; [k: string]: any }): any;
+export function PDFViewer(p: { children: unknown; mode?: 'auto' | 'native' | 'canvas'; width?: number | string; height?: number | string; showToolbar?: boolean; zoom?: number; filename?: string; onPrint?: (pdf: Blob, filename: string) => void | Promise<void>; [k: string]: any }): any;
 /** Whether this browser shows PDFs inline well (desktop browsers). */
 export function canShowPdf(): boolean;
 /** A link that downloads the document under `fileName`. */

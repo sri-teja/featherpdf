@@ -53,29 +53,36 @@ export const canShowPdf = (): boolean =>
   !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) &&
   !(navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)); // iPadOS reports a Mac
 
-const NativeView = ({ doc, width, height, showToolbar, filename, onError, zoom: _, ...rest }: Record<string, any>) => {
+const NativeView = ({ doc, width, height, showToolbar, filename, onError, zoom: _, onPrint: _print, ...rest }: Record<string, any>) => {
   const { url, error } = useRender(doc, { filename });
   React.useEffect(() => void (error && (onError || console.error)(error)), [error]);
   return h('iframe', { width, height, ...rest, src: url ? (showToolbar ? url : url + '#toolbar=0') : undefined, title: filename || 'PDF' });
 };
 
 /** Pages drawn by featherpdf itself, with its own toolbar: no PDF is built, works on phones. */
-const CanvasView = ({ doc, width, height, style, filename, showToolbar, zoom, onError, ...rest }: Record<string, any>) => {
+const CanvasView = ({ doc, width, height, style, filename, showToolbar, zoom, onError, onPrint, ...rest }: Record<string, any>) => {
   const ref = React.useRef<HTMLDivElement>(null);
   const view = React.useRef<Promise<import('./preview.ts').Viewer | undefined> | undefined>(undefined);
   const report = React.useRef(onError);
   report.current = onError;
+  const printer = React.useRef(onPrint);
+  printer.current = onPrint;
+  const ownPrint = !!onPrint;
   React.useEffect(() => {
     const el = ref.current!;
     let live = true;
     const fail = (e: unknown) => (report.current || console.error)(e);
-    view.current = import('./preview.ts').then((m) => (live ? m.mountViewer(el, doc, { filename, toolbar: showToolbar, zoom, onError: fail }) : undefined));
+    view.current = import('./preview.ts').then((m) => (live ? m.mountViewer(el, doc, {
+      filename, toolbar: showToolbar, zoom, onError: fail,
+      // through the ref, so a new function on each render doesn't mount the viewer again
+      onPrint: ownPrint ? (pdf, name) => printer.current(pdf, name) : undefined,
+    }) : undefined));
     view.current.catch((e) => live && fail(e));
     return () => {
       live = false;
       view.current?.then((v) => v?.destroy());
     };
-  }, [showToolbar, filename, zoom]);
+  }, [showToolbar, filename, zoom, ownPrint]);
   const first = React.useRef(true);
   React.useEffect(() => {
     if (first.current) return void (first.current = false);
@@ -89,6 +96,7 @@ const CanvasView = ({ doc, width, height, style, filename, showToolbar, zoom, on
  * print, search); 'canvas' draws the pages with featherpdf itself; 'auto'
  * (default) picks native where browsers show PDFs well and canvas elsewhere.
  * `zoom` is the zoom canvas opens at (1 is 100%); without it the page fills the width.
+ * `onPrint` takes over canvas's print button: it gets the finished PDF and its file name.
  */
 export const PDFViewer = ({ children, mode = 'auto', width = '100%', height = '100%', showToolbar = true, ...rest }: Record<string, any>) => {
   const [native] = React.useState(() => mode === 'native' || (mode === 'auto' && canShowPdf()));
