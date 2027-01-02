@@ -214,3 +214,20 @@ test('a link without an address is underlined too', () => {
   assert.match(draw('https://a.b'), colour);
   assert.match(draw(''), colour);
 });
+
+test('a long run of spaces typed as a line break keeps the next words on their own line', () => {
+  // One-line address fields: people add spaces until the next part lands on a new line.
+  const lines = (text: string) => {
+    const pdf = renderSync(h(Document, null, h(Page, null, h(View, { style: { width: 130 } }, h(Text, { style: { fontSize: 10 } }, text)))));
+    const out: string[] = [];
+    for (const [, dy, t] of parse(pdf).all.matchAll(/\S+ (\S+) Td \((.*?)\)Tj/g)) {
+      if (!out.length || +dy < 0) out.push(t);
+      else out[out.length - 1] += ` ${t}`;
+    }
+    return out.map((l) => l.replace(/ +/g, ' '));
+  };
+  const typed = `Consultant${' '.repeat(40)}Reg No: 123${' '.repeat(20)}Income Tax and GST`;
+  assert.deepEqual(lines(typed), ['Consultant', 'Reg No: 123', 'Income Tax and GST']);
+  // without a short line before it, a run is still only a gap
+  assert.deepEqual(lines(`Reg No: 123${' '.repeat(5)}Income`), ['Reg No: 123 Income']);
+});
