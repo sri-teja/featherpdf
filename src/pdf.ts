@@ -38,6 +38,9 @@ export class Writer {
     const streams: [number, Stream][] = [];
     for (let i = 1; i < n; i++) {
       const x = o[i];
+      // Edge and Acrobat refuse an encrypted file whose catalog sits in the encrypted object stream.
+      // It is written on its own below, so it must hold no strings (they would need encrypting one by one).
+      if (protection && i === root) continue;
       if (typeof x === 'string') {
         head += i + ' ' + body.length + ' ';
         body += x + ' ';
@@ -70,6 +73,8 @@ export class Writer {
       });
       const enc = n + 1;
       if (protection) {
+        offs[root] = off;
+        add(latin1(`${root} 0 obj\n${o[root]}\nendobj\n`));
         offs[enc] = off;
         add(latin1(`${enc} 0 obj\n${protection.dictionary}\nendobj\n`));
       }
@@ -89,7 +94,10 @@ export class Writer {
       };
       for (const [id] of streams) row(id, 1, offs[id], 0);
       packed.forEach((id, k) => row(id, 2, stm, k));
-      if (protection) row(enc, 1, offs[enc], 0);
+      if (protection) {
+        row(root, 1, offs[root], 0);
+        row(enc, 1, offs[enc], 0);
+      }
       row(xref, 1, xoff, 0);
       let trailer = `/Root ${root} 0 R${info ? `/Info ${info} 0 R` : ''}`;
       if (protection) trailer += `/Encrypt ${enc} 0 R/ID[${protection.id}${protection.id}]`;

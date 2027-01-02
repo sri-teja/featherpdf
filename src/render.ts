@@ -715,8 +715,10 @@ export const write = (ctx: Ctx, meta: Meta, pages: Box[], env: Env, dpi: number 
   let info = '';
   for (const [k, v] of [['Title', meta.title], ['Author', meta.author], ['Subject', meta.subject], ['Keywords', meta.keywords], ['Creator', meta.creator], ['Producer', meta.producer]])
     if (v) info += `/${k}${pdfText(v)}`;
+  // The language is an object of its own: in an encrypted file the catalog is written outside the
+  // encrypted object stream and may not hold a string.
   const root = w.put(
-    `<</Type/Catalog/Pages ${pagesId} 0 R${meta.title ? '/ViewerPreferences<</DisplayDocTitle true>>' : ''}${meta.language ? '/Lang' + pdfText(meta.language) : ''}>>`,
+    `<</Type/Catalog/Pages ${pagesId} 0 R${meta.title ? '/ViewerPreferences<</DisplayDocTitle true>>' : ''}${meta.language ? '/Lang ' + w.put(pdfText(meta.language)) + ' 0 R' : ''}>>`,
   );
   return { w, root, info: info ? w.put(`<<${info}>>`) : 0 };
   });

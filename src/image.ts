@@ -18,6 +18,8 @@ export interface Img {
   /** EXIF orientation, when it is not the usual 1 */
   o?: number;
   d: string;
+  /** a palette's colour table as written inside `d`: emitted as an object of its own, so encryption covers its string */
+  pal?: string;
   b: Uint8Array;
   m?: { d: string; b: Uint8Array };
   /** original file (rotation tag cleared), kept so the image can be downsampled to its printed size */
@@ -41,7 +43,7 @@ const XO = '/Type/XObject/Subtype/Image';
 
 export const emitImg = (w: Writer, i: Img): number => {
   const m = i.m ? `/SMask ${w.stream(i.m.d, i.m.b, false)} 0 R` : '';
-  return w.stream(i.d + m, i.b, false);
+  return w.stream((i.pal ? i.d.replace(i.pal, ' ' + w.put(i.pal) + ' 0 R') : i.d) + m, i.b, false);
 };
 
 /** Where an APP1 segment (at p, ending at end) keeps the low byte of its EXIF orientation; 0 when it has none. */
@@ -225,7 +227,7 @@ const png = (b: Uint8Array, z: Codec): P<Img> => {
     let mask = '';
     if (trns && ct === 0) mask = `/Mask[${u16(trns, 0)} ${u16(trns, 0)}]`;
     if (trns && ct === 2) mask = `/Mask[${[0, 0, 2, 2, 4, 4].map((o) => u16(trns!, o)).join(' ')}]`;
-    return { w, h, d: `${head}${cs}/BitsPerComponent ${bd}${parms(ch === 3 ? 3 : 1, bd, w)}${mask}`, b: data };
+    return { w, h, d: `${head}${cs}/BitsPerComponent ${bd}${parms(ch === 3 ? 3 : 1, bd, w)}${mask}`, pal: ct === 3 ? cs : undefined, b: data };
   }
 
   return then(z.inflate(data), (raw) => {
@@ -248,7 +250,7 @@ const png = (b: Uint8Array, z: Codec): P<Img> => {
       const am = opaque ? undefined : pack(alpha, h, w, 1, z.deflate);
       return then(color, (cb) =>
         then(am as P<Uint8Array | undefined>, (ab) => ({
-          w, h, d: `${head}${cs}/BitsPerComponent ${bd}${parms(1, bd, w)}`, b: cb,
+          w, h, d: `${head}${cs}/BitsPerComponent ${bd}${parms(1, bd, w)}`, pal: cs, b: cb,
           m: ab && { d: `${head}/DeviceGray/BitsPerComponent 8${parms(1, 8, w)}`, b: ab },
         })),
       );
