@@ -209,7 +209,11 @@ const wrap = (b: Box, max: number): Line[] => {
   let sp: Tok[] = [];
   let sw = 0;
   let gaps = 0;
+  // Set once a line of the paragraph is left too short for its spaces to stretch to the width.
+  // Some addresses start a new line of a one-line field with a long run of spaces; see `word`.
+  let short = false;
   const push = (end: boolean) => {
+    short = !end && (short || max - cw > 27 * gaps);
     if (cw > max && gaps) {
       const scale = 1 - (cw - max) / gaps;
       cur = cur.map(t => t.k === 1 ? { ...t, w: t.w * scale, r: { ...t.r } } : t);
@@ -229,7 +233,11 @@ const wrap = (b: Box, max: number): Line[] => {
     // Tighten spaces before breaking a line. Count the final space when
     // measuring the paragraph, but leave it out of the painted line.
     const room = pre ? 0 : Math.max(0, (gaps + sw - 2 * trailing) / 3);
-    if (cur.length && cw + sw + w > max + room + (trailing ? 0.05 : 1e-6)) push(false);
+    // After a short line, a run of 3+ spaces is taken as a typed line break: wrap there when leaving
+    // the line short is nearer the width than squeezing the next word in, as react-pdf's best fit does.
+    const typedBreak = short && cw + sw + w > max &&
+      sp.some(x => x.t.length > 2 && 2 * (max - cw - sw) < 3 * (cw + sw + w + x.w / x.t.length - max));
+    if (cur.length && (cw + sw + w > max + room + (trailing ? 0.05 : 1e-6) || typedBreak)) push(false);
     else if (cur.length) cur.push(...sp), (cw += sw), (gaps += sw);
     sp = [];
     sw = 0;
