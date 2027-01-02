@@ -3,7 +3,7 @@
 // so a typical page costs a few hundred bytes of structure instead of a few KB.
 
 import type { Protection } from './security.ts';
-import { all, concat, latin1, then, type P } from './util.ts';
+import { all, concat, fail, latin1, then, type P } from './util.ts';
 
 export type Deflate = (d: Uint8Array) => P<Uint8Array>;
 
@@ -40,7 +40,10 @@ export class Writer {
       const x = o[i];
       // Edge and Acrobat refuse an encrypted file whose catalog sits in the encrypted object stream.
       // It is written on its own below, so it must hold no strings (they would need encrypting one by one).
-      if (protection && i === root) continue;
+      if (protection && i === root) {
+        if (/[(<]/.test(String(x).replace(/<</g, ''))) fail('the catalog of an encrypted file may not hold a string; give it an object of its own');
+        continue;
+      }
       if (typeof x === 'string') {
         head += i + ' ' + body.length + ' ';
         body += x + ' ';
